@@ -1,0 +1,14 @@
+{
+  "name": "orquestar",
+  "displayName": "Orquestar (capataz)",
+  "version": "0.1.0",
+  "description": "Capataz: lleva el pulso de los tabs de agentes de un proyecto en herdr y le presenta al dueño, de una tarjeta a la vez, lo que lo espera. Comandos: /orquestar, :tabs, :hilos, :sesiones, :bandeja.",
+  "author": {
+    "name": "Nesvann",
+    "url": "https://github.com/Nesvann"
+  },
+  "homepage": "https://github.com/Nesvann/capataz",
+  "repository": "https://github.com/Nesvann/capataz",
+  "license": "MIT",
+  "keywords": ["herdr", "agentes", "orquestacion", "capataz"]
+}
