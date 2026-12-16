@@ -21,9 +21,8 @@ Repo: https://github.com/Nesvann/capataz
 | `/orquestar:sesiones` | el contexto de cada sesión y cuáles rotar antes de que se llenen o se compacten |
 | `/orquestar:bandeja` | **solo si el perfil enciende un módulo de buzón** (`docs/buzon.md`): reparte sus mensajes a los tabs |
 
-Los cuatro con prefijo son skills del plugin: Claude Code los nombra `/<plugin>:<skill>`. Para `/orquestar` solo: según la documentación de Claude Code, el nombre sin prefijo
-también invoca el skill mientras ningún otro comando use ese nombre (el skill `orquestar` del plugin `orquestar`). Es lo que dice la documentación; esta versión del repo no se ha instalado,
-así que no lo he comprobado en vivo. Si otro plugin ya usa `/bandeja`, la forma corta de ese skill quedará para el otro: usa siempre `/orquestar:bandeja`.
+Los cuatro con prefijo son skills del plugin: Claude Code los nombra `/<plugin>:<skill>`. Para `/orquestar` solo: el nombre sin prefijo
+también invoca el skill mientras ningún otro comando use ese nombre (el skill `orquestar` del plugin `orquestar`); comprobado en vivo. Si otro plugin ya usa `/bandeja`, la forma corta de ese skill quedará para el otro: usa siempre `/orquestar:bandeja`.
 
 ## Qué necesitas
 
@@ -70,4 +69,4 @@ Después, **configura un perfil** (`docs/perfil.md`): `capataz.py nuevo <nombre>
 ## Límites honestos
 
 Probado a fondo solo con Claude. La barra de contexto que lee no es estándar de Claude Code (`docs/contexto.md`). No se midió cuándo salta la compactación automática. Una rotación completa con
-herdr real no se ha probado de punta a punta. El plugin no se ha instalado todavía en un Claude Code real. Detalle en `docs/agentes.md`.
+herdr real no se ha probado de punta a punta. El plugin se instaló en Claude Code y `/orquestar` corrió en vivo; los comandos con prefijo no se han probado así. Detalle en `docs/agentes.md`.
