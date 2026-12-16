@@ -23,7 +23,7 @@ Todo lo que es de **tu** proyecto vive en un perfil. El núcleo no trae rutas, n
 
 `CAPATAZ_PERFIL=<nombre>` fuerza un perfil por nombre (busca en los tres niveles en ese orden). `CAPATAZ_PERFILES=<carpeta>` reemplaza al nivel 2 (útil en pruebas).
 
-Un perfil de proyecto **sin aprobar** se lee solo como reglas y alcance: se ignoran `comando.*`, `tabs.*`, `maquina.*`, `despliega.*`, `modulos_externos` y `modulo.*`, y el capataz lo avisa
+Un perfil de proyecto **sin aprobar** se lee solo como reglas y alcance: se ignoran `comando.*`, `tabs.*`, `maquina.*`, `despliega.*`, `segundo_plano.no_cuenta`, `modulos_externos` y `modulo.*`, y el capataz lo avisa
 en la primera línea de la pasada. Motivo: ese archivo decide qué texto se le escribe a un agente y qué código se ejecuta.
 
 ## Formato
@@ -39,11 +39,12 @@ Un bloque `---` con `clave: valor` (líneas con `#` son comentarios) y, debajo, 
 | `modulos_externos: <ruta.py>, …` | archivos que se cargan como módulos (`docs/modulos.md`) |
 | `modulo.<nombre>.<clave>` | configuración de un módulo externo; la valida el propio módulo |
 | `comando.<agente>.<acción>` | qué se le escribe a ese agente. Acciones: `guardar`, `salir`, `retomar`, `limpiar`. Sin fila, el agente es de solo lectura (`docs/agentes.md`) |
-| `tabs.activos` | tabs trabajando a la vez, contando todos los proyectos de tu sesión de herdr (por omisión 4) |
+| `tabs.activos` | tabs ocupados a la vez (trabajando, o quietos con un proceso en segundo plano), contando todos los proyectos de tu sesión de herdr (por omisión 4) |
 | `tabs.reserva_urgente` | tabs de más que solo lo urgente puede usar (por omisión 1; 0 = ninguno) |
 | `tabs.abiertos` | tope de tabs abiertos, en cualquier estado. Sin la clave no bloquea: la pasada solo avisa desde 8 |
 | `maquina.libre_gb` | memoria libre mínima, en GB, para abrir un tab. Sin la clave no se mira; si no se puede medir, avisa y no frena |
 | `despliega.<rama>` | a dónde despliega un merge a esa rama: `sandbox`, `staging→producción`, `producción directo` o `nada`. `despliega.<proyecto>@<rama>` manda para ese proyecto. Sin declarar, la tarjeta lo dice y no lo adivina |
+| `segundo_plano.no_cuenta` | textos separados por coma; un proceso en segundo plano que los contenga no ocupa cupo (se suman a `http.server`, `vite`, `next dev`, `npm run dev`, `pnpm dev`, `yarn dev` y `tail -f`) |
 | `contexto.aviso`, `contexto.lleno` | umbrales en miles de tokens (por omisión 200 y 230) |
 | `contexto.patron` | regex para leer la barra de estado (grupo 1 = k usados, grupo 2 opcional = ventana) |
 | `memoria.dir` | carpeta de la memoria dentro del proyecto (por omisión `memory`) |

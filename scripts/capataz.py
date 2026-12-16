@@ -10,9 +10,10 @@ Uso (desde la carpeta del proyecto; CAPATAZ_PERFIL=<nombre> fuerza un perfil):
   capataz.py confiar [--acepto <12 hex>]    enseña el perfil del proyecto (.claude/capataz.md) y, con --acepto, lo aprueba
   capataz.py modulo <nombre> <args…>        corre el CLI de un módulo externo que el perfil cargó
   capataz.py puede <pane> [nivel]           rc=0 si en este momento se le puede escribir a ese tab; si no, dice por qué. nivel: urgente|alta|media|normal|baja
-  capataz.py permite abrir [nivel]          rc=0 si hay cupo para abrir un tab más (tabs trabajando, tabs abiertos, memoria libre); si no, dice por qué
+  capataz.py permite abrir [nivel]          rc=0 si hay cupo para abrir un tab más (tabs ocupados, tabs abiertos, memoria libre); si no, dice por qué
   capataz.py comando <pane> <acción>        el comando que el perfil le manda a ese agente (guardar|salir|retomar|limpiar); sin fila, rc=1
-  capataz.py permite cerrar|rotar|reiniciar <pane>   rc=0 solo si el perfil tiene fila de comandos para ese agente
+  capataz.py permite rotar|reiniciar <pane>  rc=0 solo si el perfil tiene fila de comandos para ese agente
+  capataz.py permite cerrar <pane>          además: tab quieto, sin proceso en segundo plano y con su ficha de sesión en origin/main
   capataz.py nombre "<label>"               el nombre que `herdr agent start` acepta para ese label (al rotar)
   capataz.py anota acertada|falsa "<qué>"   apunta una tarjeta en la bitácora del piloto (fuera del proyecto)
   capataz.py bitacora                       cuenta de tarjetas por día
@@ -222,7 +223,7 @@ def fila(agente):
 
 
 # Rotar y reiniciar son del núcleo (todo perfil vigila el contexto). Un módulo externo puede registrar más acciones (p. ej. «cerrar»).
-REQUISITOS = {"rotar": ("guardar", "salir", "retomar"), "reiniciar": ("guardar", "limpiar", "retomar")}
+REQUISITOS = {"rotar": ("guardar", "salir", "retomar"), "reiniciar": ("guardar", "limpiar", "retomar"), "cerrar": ("guardar",)}
 
 
 def permite(accion, agente):
@@ -251,16 +252,69 @@ def mi_workspace():
 # ------------------------------------------------------------------ cupos
 
 def limites():
-    """(tabs trabajando a la vez, reserva para urgentes, tope de abiertos o None si no bloquea)."""
+    """(tabs ocupados a la vez, reserva para urgentes, tope de abiertos o None si no bloquea)."""
     t = (PERFIL or {}).get("tabs") or {}
     return t.get("activos", ACTIVOS), t.get("reserva_urgente", RESERVA_URGENTE), t.get("abiertos")
 
 
+@functools.lru_cache(None)
+def _procesos():
+    """[(pid, ppid, comando)] de la máquina, o None. Los comandos pueden traer secretos: se miran aquí y NUNCA se imprimen."""
+    r = corre(["ps", "-axo", "pid=,ppid=,command="])
+    return None if r.returncode else [x for l in r.stdout.splitlines() if len(x := l.split(None, 2)) == 3]
+
+
+# Servidores y vigilantes que viven horas o días: no son una espera y no ocupan cupo. El perfil suma los suyos (segundo_plano.no_cuenta).
+NO_CUENTA = ("http.server", "vite", "next dev", "npm run dev", "pnpm dev", "yarn dev", "tail -f")
+
+
+def es_permanente(orden):
+    propios = tuple((PERFIL or {}).get("no_cuenta") or ())
+    return any(re.search(rf"(?<![\w-]){re.escape(s)}(?![\w-])", orden) for s in NO_CUENTA + propios)
+
+
+@functools.lru_cache(None)
+def en_segundo_plano(pane):
+    """"espera" o "permanente" (solo servidores y vigilantes) si el agente claude de ese pane tiene un shell suyo corriendo (un ci.sh, un monitor, una espera); None si no se pudo mirar.
+    Solo mira identificadores de proceso: no lee la pantalla. No ve subagentes ni procesos ya separados de la sesión."""
+    r = corre(["herdr", "pane", "process-info", "--pane", pane])
+    try:
+        lider = str(int(json.loads(r.stdout)["result"]["process_info"]["foreground_process_group_id"]))
+    except (ValueError, KeyError, TypeError):
+        return None
+    ps = _procesos()
+    if r.returncode or ps is None:
+        return None
+    suyos = [cmd for _, ppid, cmd in ps if ppid == lider and "/shell-snapshots/snapshot-" in cmd]
+    if not suyos:
+        return False
+    return "permanente" if all(es_permanente(c) for c in suyos) else "espera"
+
+
+def marca_de_fondo(t):
+    fondo = t["estado"] in ("idle", "done") and t["agente"] == "claude" and en_segundo_plano(t["pane"])
+    return "" if not fondo else " + EN SEGUNDO PLANO" + (" (no ocupa cupo)" if fondo == "permanente" else "")
+
+
 def conteo():
-    """(trabajando, abiertos) entre TODOS los agentes de la sesión de herdr, de cualquier workspace y proyecto, porque la cuota y la memoria
-    son compartidas. Solo se cuentan: no se leen, ni se nombran, ni se tocan los ajenos. El tab del capataz no cuenta como trabajando (lo está siempre que pregunta), sí como abierto."""
+    """(panes ocupados, agentes abiertos, quietos que no se pudieron revisar, quietos ocupados) entre TODOS los agentes de la sesión de
+    herdr, de cualquier workspace y proyecto, porque la cuota y la memoria son compartidas. Ocupa cupo el que trabaja y el que está quieto
+    esperando un proceso en segundo plano (un servidor o vigilante permanente no cuenta). Solo se cuentan: no se lee su pantalla, ni se nombran, ni se tocan los ajenos.
+    El tab del capataz no ocupa cupo, sí cuenta como abierto."""
     ags = herdr("agent", "list")["agents"]
-    return sum(a.get("agent_status") == "working" and a.get("pane_id") != YO for a in ags), len(ags)
+    ocupados, esperando, sin_revisar = set(), 0, 0
+    for a in ags:
+        if a.get("pane_id") == YO:
+            continue
+        if a.get("agent_status") == "working":
+            ocupados.add(a.get("pane_id"))
+        elif a.get("agent_status") in ("idle", "done") and a.get("agent") == "claude":
+            fondo = en_segundo_plano(a.get("pane_id"))
+            sin_revisar += fondo is None
+            if fondo == "espera":
+                ocupados.add(a.get("pane_id"))
+                esperando += 1
+    return ocupados, len(ags), sin_revisar, esperando
 
 
 def ram_libre_gb():
@@ -291,7 +345,7 @@ def sin_cupo_activo(activos, nivel=""):
     if activos < tope + (reserva if nivel == "urgente" else 0):
         return ""
     pista = f"solo lo urgente usa la reserva de {reserva}" if reserva and nivel != "urgente" else "espera a que alguno termine"
-    return f"sin cupo: {activos} tabs trabajando y el tope es {tope} ({pista})"
+    return f"sin cupo: {activos} tabs ocupados y el tope es {tope} ({pista})"
 
 
 def sin_cupo_abrir(activos, abiertos, nivel=""):
@@ -310,21 +364,27 @@ def sin_cupo_abrir(activos, abiertos, nivel=""):
 
 def permite_abrir(nivel=""):
     ws = mi_workspace()
-    activos, abiertos = conteo()
+    ocupados, abiertos, _, _ = conteo()
+    activos = len(ocupados)
     no = sin_cupo_abrir(activos, abiertos, nivel)
     if no:
         sys.exit(f"NO: {no}")
     minimo, libre = memoria_minima()
     if minimo and libre is None:
         print("AVISO: no pude medir la memoria libre; no la tomo en cuenta")
-    print(f"SÍ: se puede abrir un tab en el workspace {ws} ({activos} trabajando, {abiertos} abiertos en toda la sesión de herdr)")
+    print(f"SÍ: se puede abrir un tab en el workspace {ws} ({activos} ocupados, {abiertos} abiertos en toda la sesión de herdr)")
 
 
 def seccion_cupos():
-    activos, abiertos = conteo()
+    ocupados, abiertos, sin_revisar, esperando = conteo()
+    activos = len(ocupados)
     tope, reserva, tope_ab = limites()
     print("\n== CUPOS (todos los proyectos de tu sesión de herdr; solo se cuentan)")
-    print(f"trabajando {activos} de {tope} (+{reserva} para urgentes) · abiertos {abiertos}" + (f" de {tope_ab}" if tope_ab else ""))
+    print(f"ocupados {activos} de {tope} (+{reserva} para urgentes) · abiertos {abiertos}" + (f" de {tope_ab}" if tope_ab else ""))
+    if esperando:
+        print(f"de los ocupados, {esperando} quieto(s) con un proceso en segundo plano")
+    if sin_revisar:
+        print(f"AVISO: no pude revisar los procesos de {sin_revisar} tab(s) quieto(s); no los cuento")
     minimo, libre = memoria_minima()
     if minimo:
         print(f"memoria libre {libre:.1f} GB (mínimo {minimo:g})" if libre is not None else "AVISO: no pude medir la memoria libre; no la tomo en cuenta")
@@ -633,7 +693,7 @@ def pasada(raiz, vista="todo"):
         t["k"], t["modal"], t["fin"] = k, modal, fin or p
         if ver("tabs", "sesiones"):
             print(" | ".join(x for x in (t["pane"], t["label"], t["agente"] + ("" if fila(t["agente"]) else " (sin fila de comandos: solo lectura)"),
-                  t["estado"] + (" + MODAL ABIERTO" if modal else ""), f"seq {t['seq']}",
+                  t["estado"] + (" + MODAL ABIERTO" if modal else "") + marca_de_fondo(t), f"seq {t['seq']}",
                   f"hilo {t['hilo']} ({plan})" if t["hilo"] else "sin hilo", f"último turno {hora_mx(hora)}",
                   f"contexto {k}k" + (f" {estado_contexto(k)}" if estado_contexto(k) else "") if k else "") if x))
         if t["estado"] != "working":
@@ -737,11 +797,13 @@ def sesiones(raiz, tabs):
             sin_barra += 1
         elif e:
             altos.append((t, e))
-    lleno_de_cupo = sin_cupo_activo(conteo()[0]) if altos else ""           # rotar pone el tab a trabajar
+    ocupados = conteo()[0] if altos else set()
     for t, e in sorted(altos, key=lambda x: -x[0]["k"]):
         ok, motivo = permite("rotar", t["agente"])
         quieto = t["estado"] in ("idle", "done") and not t["modal"]
-        no = motivo if not ok else f"el tab está {t['estado']}" + (" con un modal abierto" if t["modal"] else "") if not quieto else lleno_de_cupo
+        no = (motivo if not ok else f"el tab está {t['estado']}" + (" con un modal abierto" if t["modal"] else "") if not quieto
+              else "tiene un proceso en segundo plano (moriría con la sesión)" if en_segundo_plano(t["pane"])
+              else sin_cupo_activo(len(ocupados - {t["pane"]})))                     # rotar pone el tab a trabajar
         print(f"{t['pane']} | {t['label']} | {t['agente']} | contexto {t['k']}k {e} | rotar ahora: " + (f"NO — {no}" if no else "SÍ"))
     if not altos:
         print("ninguno en aviso ni lleno")
@@ -759,7 +821,7 @@ def por_que_no(raiz, tabs, pane, nivel=""):
           else f"el tab está {t['estado']}" if t["estado"] not in ("idle", "done") else "tiene un modal abierto" if hay_modal(p)
           else "no veo su caja de entrada" if caja(p) is None else "su caja tiene texto: puede que el dueño esté escribiendo" if caja(p) and not es_sugerencia(corre(
               ["herdr", "agent", "read", pane, "--source", "visible", "--format", "ansi"]).stdout) else "")
-    return no or sin_cupo_activo(conteo()[0], nivel), t, p        # escribirle a un tab quieto lo pone a trabajar
+    return no or sin_cupo_activo(len(conteo()[0] - {pane}), nivel), t, p   # escribirle a un tab quieto lo pone a trabajar (si ya contaba, no suma)
 
 
 def puede(raiz, pane, nivel=""):
@@ -880,11 +942,56 @@ def comando(raiz, pane, accion):
     print(c)
 
 
+def ficha_en_origin(raiz, uuid):
+    """(fichas de la sesión, '') si están en origin/main igual que en disco; si no, ([], motivo). La ficha es un .md de
+    <memoria>/sessions/ con `session_id: <uuid>` en su bloque inicial. No hace fetch."""
+    if not uuid:
+        return [], "no sé qué sesión es ese tab: no puedo buscar su ficha"
+    fichas = []
+    for f in sorted((memdir(raiz) / "sessions").glob("*.md")):
+        txt = f.read_text(errors="replace")
+        if txt.startswith("---") and re.search(rf"^session_id:\s*[\"']?{re.escape(uuid)}[\"']?\s*$", txt.split("\n---", 1)[0], re.M):
+            fichas.append(f)
+    if not fichas:
+        return [], f"no hay ficha de esta sesión en {memdir(raiz).name}/sessions/: pídele al tab que guarde su trabajo"
+    git = lambda *a: corre(["git", "-C", str(raiz), *a])
+    arriba = git("rev-parse", "--show-toplevel")
+    if arriba.returncode or git("rev-parse", "--verify", "-q", "origin/main").returncode:
+        return [], "el proyecto no tiene origin/main: no puedo comprobar que la ficha esté subida"
+    for f in fichas:
+        rel = f.resolve().relative_to(Path(arriba.stdout.strip()).resolve()).as_posix()
+        remoto, local = git("rev-parse", "--verify", "-q", f"origin/main:{rel}"), git("hash-object", str(f))
+        if remoto.returncode or local.returncode or remoto.stdout.strip() != local.stdout.strip():
+            return [], f"la ficha {f.name} no está en origin/main o tiene cambios sin subir"
+    return [f.name for f in fichas], ""
+
+
+def puede_cerrar(raiz, t):
+    """(motivo para NO cerrar ese tab, o '') y sus fichas. No mira la fila de comandos: eso es `permite`."""
+    if t["estado"] not in ("idle", "done"):
+        return f"el tab está {t['estado']}", []
+    p = pantalla(t["pane"])
+    if hay_modal(p):
+        return "tiene un modal abierto", []
+    if caja(p) is None or (caja(p) and not es_sugerencia(corre(["herdr", "agent", "read", t["pane"], "--source", "visible", "--format", "ansi"]).stdout)):
+        return "no veo su caja de entrada vacía: puede que el dueño esté escribiendo", []
+    fondo = en_segundo_plano(t["pane"]) if t["agente"] == "claude" else None
+    if fondo is not False:
+        return ("tiene un proceso en segundo plano (moriría con la sesión)" if fondo else "no pude revisar si tiene procesos en segundo plano"), []
+    fichas, no = ficha_en_origin(raiz, t["uuid"])
+    return no, fichas
+
+
 def quiere(raiz, accion, pane):
     t = tab_de(raiz, pane)
     ok, motivo = permite(accion, t["agente"])
     if not ok:
         sys.exit(f"NO: {motivo}")
+    if accion == "cerrar":
+        no, fichas = puede_cerrar(raiz, t)
+        if no:
+            sys.exit(f"NO: {no}")
+        return print(f"SÍ se puede PROPONER cerrar {pane} ({t['label']}): ficha en origin/main ({', '.join(fichas)}). Ciérralo solo con el «sí» del dueño para este tab.")
     print(f"SÍ: {pane} ({t['label']}, {t['agente']}) · {motivo}")
 
 

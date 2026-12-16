@@ -110,7 +110,7 @@ class Buzon(T.Punta):
         self.pon("m1", mensaje())
         self.corre("bandeja"); self.corre("bandeja", "texto", "buzon-carpeta", "m1")
         log = Path(str(self.datos) + ".log").read_text()
-        self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get")])
+        self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get", "process-info")])
 
     def test_carpeta_inexistente_es_no_arranco(self):
         self.buzon.rmdir()

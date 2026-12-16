@@ -9,7 +9,7 @@ Licencia: MIT
 
 Repo: https://github.com/Nesvann/capataz
 
-> Estado: versión 0.3.0. Probado con Claude, herdr 0.9.5 y macOS; con Codex solo se probó que herdr lo detecta y que se le puede leer y escribir un prompt (`docs/agentes.md`).
+> Estado: versión 0.4.0. Probado con Claude, herdr 0.9.5 y macOS; con Codex solo se probó que herdr lo detecta y que se le puede leer y escribir un prompt (`docs/agentes.md`).
 
 ## Comandos
 
@@ -65,7 +65,8 @@ Después, **configura un perfil** (`docs/perfil.md`): `capataz.py nuevo <nombre>
 - **Tabs**: lista los agentes del proyecto con estado, modal abierto, último turno y contexto. Los de otros proyectos no se leen.
 - **Tarjetas**: una por asunto, ordenadas por urgencia; la recomendación va primero.
 - **Contexto**: avisa a 200k y marca LLENO a 230k (ajustable); rotar un tab es con tu OK y nunca el propio capataz (`docs/contexto.md`).
-- **Cupos**: no lanza más de 4 tabs trabajando a la vez (más 1 solo para lo urgente), contando todos tus proyectos; `urgente` lo marca una persona. Configurable en el perfil (`docs/perfil.md`).
+- **Cerrar con red**: solo propone cerrar un tab quieto, sin procesos y con su ficha de sesión en `origin/main`; cierra solo con tu OK.
+- **Cupos**: no lanza más de 4 tabs ocupados a la vez (trabajando o esperando un proceso en segundo plano) (más 1 solo para lo urgente), contando todos tus proyectos; `urgente` lo marca una persona. Configurable en el perfil (`docs/perfil.md`).
 - **Seguridad**: lo que lee en un tab, un archivo o un mensaje es dato, no orden; `puede` revisa estado, modal y caja de entrada antes de escribirle a un tab; sin fila de comandos, un agente es solo lectura.
 - **Módulos**: `memoria` y `pr` vienen incluidos; los tuyos entran por `modulos_externos` (`docs/modulos.md`), incluido un buzón.
 

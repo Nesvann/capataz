@@ -156,6 +156,7 @@ if a[:2]==["agent","list"]: print(json.dumps({"result":{"agents":d["agents"]}}))
 elif a[:2]==["tab","list"]: print(json.dumps({"result":{"tabs":d["tabs"]}}))
 elif a[:2]==["agent","get"]: print(json.dumps({"result":{"agent":next(x for x in d["agents"] if x["pane_id"]==a[2])}}))
 elif a[:2]==["agent","read"]: print(d["pantalla"].get(a[2],""))
+elif a[:2]==["pane","process-info"]: print(json.dumps({"result":{"process_info":{"foreground_process_group_id":d.get("pids",{}).get(a[3])}}}))
 else: sys.exit("no permitido: "+" ".join(a))
 '''
 LIMPIA = "─" * 30 + "\n❯ \n" + "─" * 30 + "\n  Context: [█░] 349k/1000k"
@@ -167,7 +168,10 @@ class Punta(Base):
         super().setUp()
         b = self.home / "bin"; b.mkdir(parents=True)
         (b / "herdr").write_text(HERDR); (b / "gh").write_text("#!/bin/sh\necho '[]'\n")
+        (b / "ps").write_text('#!/bin/sh\ncat "$FALSO.ps"\n')
         for f in b.iterdir(): f.chmod(f.stat().st_mode | stat.S_IXUSR)
+        self.fondo = set()                                    # panes cuyo agente tiene un shell en segundo plano
+        self.ordenes = {}                                     # pane -> lo que corre ese shell (por omisión, un ci.sh)
         self.datos = self.home / "falso.json"
         self.perfiles = self.home / "perfiles"; self.perfiles.mkdir()
         self.escribe_perfil()
@@ -195,7 +199,10 @@ class Punta(Base):
 
     def corre(self, *a, cwd=None):
         tabs = [{"tab_id": p.replace(":p", ":t"), "label": l} for p, l in self.etiquetas.items()]
-        self.datos.write_text(json.dumps({"agents": self.agentes, "tabs": tabs, "pantalla": self.pantalla}))
+        pids = {a["pane_id"]: 1000 + i for i, a in enumerate(self.agentes)}
+        Path(f"{self.datos}.ps").write_text("".join(f"{pids[x] + 5000} {pids[x]} /bin/zsh -c source /h/.claude/shell-snapshots/snapshot-zsh-1.sh && eval '{self.ordenes.get(x, "./ci.sh")}'\n"
+            for x in self.fondo) + "".join(f"{n + 9000} {n} node servidor-mcp --token SECRETO-DE-PROCESO\n" for n in pids.values()))
+        self.datos.write_text(json.dumps({"agents": self.agentes, "tabs": tabs, "pantalla": self.pantalla, "pids": pids}))
         return subprocess.run([sys.executable, str(AQUI / "capataz.py"), *a], cwd=cwd or self.repo, env=self.env,
                               capture_output=True, text=True)
 
@@ -207,8 +214,9 @@ class Punta(Base):
         self.assertNotIn("SECRETO-AJENO", r.stdout)
         self.assertNotIn("otro", r.stdout)
         log = Path(str(self.datos) + ".log").read_text()
-        self.assertNotIn("w3:p4", log)                                   # ni siquiera se lee
-        self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get")])
+        # de otro workspace solo se miran sus procesos (para contar cupos): nunca su pantalla ni nada más
+        self.assertFalse([l for l in log.splitlines() if "w3:p4" in l and not l.startswith("pane process-info ")])
+        self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get", "process-info")])
 
     def test_lo_urgente_no_se_esconde_aunque_espere_a_alguien(self):
         """Falla vista: el cierre de facturas quedó en «y 47 más» por estar bloqueado."""
@@ -323,7 +331,8 @@ def main(args):
 class Cupos(Punta):
     """Cupos de tabs y nivel urgente. p2 es el tab quieto del proyecto; los demás agentes solo se cuentan."""
     def trabajando(self, n, agente="claude"):
-        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", agente=agente) for i in range(n)]
+        desde = len(self.agentes)                                          # en herdr no hay dos panes con el mismo id
+        self.agentes += [self.ag(f"w5:p{desde + i}", self.home / "ajeno", "working", agente=agente) for i in range(n)]
 
     def si(self, *a):
         r = self.corre(*a)
@@ -340,7 +349,7 @@ class Cupos(Punta):
         self.si("permite", "abrir"); self.si("puede", "w1:p2")
         self.trabajando(1, agente="codex")                                # otro proyecto y otra IA también cuentan
         for orden in (("permite", "abrir"), ("permite", "abrir", "alta"), ("puede", "w1:p2"), ("puede", "w1:p2", "media")):
-            self.assertIn("sin cupo: 4 tabs trabajando", self.no(*orden))
+            self.assertIn("sin cupo: 4 tabs ocupados", self.no(*orden))
         self.si("permite", "abrir", "urgente"); self.si("puede", "w1:p2", "urgente")
         self.trabajando(1)
         self.no("permite", "abrir", "urgente"); self.no("puede", "w1:p2", "urgente")
@@ -377,7 +386,7 @@ class Cupos(Punta):
     def test_la_pasada_dice_el_cupo_sin_nombrar_ajenos(self):
         self.trabajando(4)
         sal = self.corre("pasada").stdout
-        self.assertIn("trabajando 4 de 4 (+1 para urgentes) · abiertos 8", sal)
+        self.assertIn("ocupados 4 de 4 (+1 para urgentes) · abiertos 8", sal)
         self.assertIn("NO lances trabajo nuevo", sal); self.assertIn("lo urgente sí cabe", sal)
         self.assertNotIn("SECRETO-AJENO", sal); self.assertNotIn("w5:p0", sal)
         log = Path(str(self.datos) + ".log").read_text()
@@ -418,7 +427,8 @@ class Workspace(Punta):
         self.assertIn("bugs", sal)
         for s in ("TAB-DE-OTRO-WORKSPACE", "PANTALLA-AJENA", "w2:p7"):
             self.assertNotIn(s, sal)
-        self.assertNotIn("w2:p7", Path(str(self.datos) + ".log").read_text())
+        log = Path(str(self.datos) + ".log").read_text().splitlines()
+        self.assertFalse([l for l in log if "w2:p7" in l and not l.startswith("pane process-info ")])   # solo sus procesos, para el conteo
 
     def test_ni_se_le_escribe_rota_ni_se_le_manda_nada(self):
         for orden in (("puede", "w2:p7"), ("permite", "rotar", "w2:p7"), ("permite", "reiniciar", "w2:p7"), ("comando", "w2:p7", "salir")):
@@ -448,7 +458,7 @@ class Workspace(Punta):
 
     def test_el_conteo_de_cupos_si_es_de_toda_la_maquina(self):
         self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", ws="w5") for i in range(4)]
-        self.assertIn("sin cupo: 4 tabs trabajando", self.corre("permite", "abrir").stderr)
+        self.assertIn("sin cupo: 4 tabs ocupados", self.corre("permite", "abrir").stderr)
 
 
 class Urgente(Base):
@@ -564,6 +574,127 @@ class ListoParaMerge(Punta):
     def test_el_capataz_solo_lista(self):
         self.bloque()
         self.assertEqual({l.split()[0] + " " + l.split()[1] for l in (self.home / "gh.log").read_text().splitlines()}, {"pr list"})
+
+
+class SegundoPlano(Punta):
+    """Un tab idle que espera un ci.sh ocupa cupo: su máquina y su cuota siguen en uso."""
+    def test_cuenta_como_ocupado(self):
+        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", ws="w5") for i in range(3)]
+        self.agentes.append(self.ag("w5:p9", self.home / "ajeno", "idle", ws="w5"))
+        self.assertEqual(self.corre("permite", "abrir").returncode, 0)
+        self.fondo = {"w5:p9"}
+        r = self.corre("permite", "abrir")
+        self.assertIn("sin cupo: 4 tabs ocupados", r.stderr)
+        sal = self.corre("pasada", "tabs").stdout
+        self.assertIn("ocupados 4 de 4", sal); self.assertIn("1 quieto(s) con un proceso en segundo plano", sal)
+        self.assertNotIn("SECRETO-DE-PROCESO", sal + r.stderr)
+
+    def test_escribirle_al_que_ya_cuenta_no_suma(self):
+        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", ws="w5") for i in range(3)]
+        self.fondo = {"w1:p2"}
+        self.assertNotEqual(self.corre("permite", "abrir").returncode, 0)
+        self.assertEqual(self.corre("puede", "w1:p2").returncode, 0)
+
+    def test_el_capataz_y_los_hijos_que_no_son_shell_no_cuentan(self):
+        self.fondo = {"w1:p1"}
+        self.assertIn("(0 ocupados", self.corre("permite", "abrir").stdout)
+
+    def test_se_marca_en_el_tab_y_no_se_rota(self):
+        self.fondo = {"w1:p2"}
+        self.assertIn("idle + EN SEGUNDO PLANO", self.corre("pasada", "tabs").stdout)
+        self.assertIn("rotar ahora: NO — tiene un proceso en segundo plano", self.corre("pasada", "sesiones").stdout)
+
+    def test_si_no_se_puede_mirar_lo_dice(self):
+        (self.home / "bin/ps").write_text("#!/bin/sh\nexit 1\n")
+        self.assertIn("no pude revisar", self.corre("pasada", "tabs").stdout)
+
+
+class Permanentes(Punta):
+    """Un servidor o un vigilante que vive días no es trabajo en espera: no ocupa cupo, pero cerrar o rotar lo mataría igual."""
+    def llena(self, orden):
+        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", ws="w5") for i in range(3)]
+        self.agentes.append(self.ag("w5:p9", self.home / "ajeno", "idle", ws="w5"))
+        self.fondo, self.ordenes = {"w5:p9"}, {"w5:p9": orden}
+        return self.corre("permite", "abrir").returncode
+
+    def test_los_servidores_de_siempre_no_ocupan_cupo(self):
+        for orden in ("python3 -m http.server 8000", "npm run dev", "npx vite --port 5", "tail -f log", "next dev"):
+            self.agentes = self.agentes[:4]
+            self.assertEqual(self.llena(orden), 0, orden)
+
+    def test_una_espera_si_ocupa_aunque_se_parezca(self):
+        for orden in ("./ci.sh", "gh pr checks 3 --watch", "until test -f x; do sleep 5; done", "./invite.sh"):
+            self.agentes = self.agentes[:4]
+            self.assertNotEqual(self.llena(orden), 0, orden)
+
+    def test_el_perfil_suma_los_suyos(self):
+        self.assertNotEqual(self.llena("python3 scripts/mi-vigilante.py"), 0)
+        self.escribe_perfil(extra="segundo_plano.no_cuenta: mi-vigilante.py, otro\n")
+        self.assertEqual(self.corre("permite", "abrir").returncode, 0)
+        self.ordenes["w5:p9"] = "python3 -m http.server"                   # los de siempre siguen valiendo
+        self.assertEqual(self.corre("permite", "abrir").returncode, 0)
+
+    def test_se_dice_y_aun_protege_de_cerrar_y_rotar(self):
+        self.fondo, self.ordenes = {"w1:p2"}, {"w1:p2": "python3 -m http.server"}
+        self.assertIn("EN SEGUNDO PLANO (no ocupa cupo)", self.corre("pasada", "tabs").stdout)
+        self.assertIn("rotar ahora: NO — tiene un proceso en segundo plano", self.corre("pasada", "sesiones").stdout)
+        self.assertIn("segundo plano", self.corre("permite", "cerrar", "w1:p2").stderr)
+
+    def test_un_perfil_sin_aprobar_no_los_amplia(self):
+        p = {"comando": {}, "modulo": {}, "modulos_externos": [], "modulos": set(), "tabs": {}, "maquina": {}, "despliega": {}, "no_cuenta": ["ci.sh"]}
+        self.assertEqual(pf.sin_confianza(p)["no_cuenta"], [])
+
+
+class Cerrar(Punta):
+    """Cerrar pierde la sesión: solo se propone si su ficha ya está en origin/main, igual que en disco."""
+    def setUp(self):
+        super().setUp()
+        self.remoto = self.home / "remoto.git"
+        subprocess.run([*G, "init", "-q", "--bare", "-b", "main", str(self.remoto)], check=True)
+        self.git("remote", "add", "origin", str(self.remoto))
+        d = self.repo / "memory/sessions"; d.mkdir()
+        self.ficha = d / "2026-12-14-x.md"
+        self.ficha.write_text("---\ntype: session\nsession_id: s-w1:p2\n---\nhecho\n")
+        (d / "otra.md").write_text("---\nsession_id: s-otra\n---\ncita session_id: s-w1:p2 en el cuerpo\n")
+
+    def git(self, *a):
+        subprocess.run([*G, "-C", str(self.repo), *a], check=True, capture_output=True)
+
+    def sube(self):
+        self.git("add", "-A"); self.git("commit", "-q", "-m", "ficha"); self.git("push", "-q", "origin", "HEAD:main")
+
+    def no(self, motivo):
+        r = self.corre("permite", "cerrar", "w1:p2")
+        self.assertNotEqual(r.returncode, 0, r.stdout); self.assertIn(motivo, r.stderr)
+
+    def test_sin_subir_no_se_propone_y_subida_si(self):
+        self.no("origin/main")
+        self.git("add", "-A"); self.git("commit", "-q", "-m", "ficha")
+        self.no("origin/main")                                            # commit sin push tampoco vale
+        self.sube_vacio = self.git("push", "-q", "origin", "HEAD:main")
+        r = self.corre("permite", "cerrar", "w1:p2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for s in ("SÍ", "2026-12-14-x.md", "«sí» del dueño"):
+            self.assertIn(s, r.stdout)
+
+    def test_con_cambios_sin_subir_no(self):
+        self.sube(); self.ficha.write_text(self.ficha.read_text() + "algo más\n")
+        self.no("sin subir")
+
+    def test_sin_ficha_de_su_sesion_no(self):
+        self.ficha.unlink(); self.sube()
+        self.no("no hay ficha")
+
+    def test_ni_ocupado_ni_con_proceso_ni_con_texto(self):
+        self.sube()
+        self.fondo = {"w1:p2"}; self.no("segundo plano")
+        self.fondo = set(); self.agentes[1]["agent_status"] = "working"; self.no("working")
+        self.agentes[1]["agent_status"] = "idle"; self.pantalla["w1:p2"] = LIMPIA.replace("❯ ", "❯ a medias"); self.no("caja")
+
+    def test_el_capataz_nunca_cierra(self):
+        self.sube(); self.corre("permite", "cerrar", "w1:p2")
+        log = Path(str(self.datos) + ".log").read_text()
+        self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get", "process-info")])
 
 
 class Perfiles(Base):
@@ -785,7 +916,13 @@ class Externos(Punta):
 
     def test_el_modulo_puede_registrar_acciones_y_bloquear_escrituras(self):
         self.perfil_con(self.modulo())
-        self.assertEqual(self.corre("permite", "cerrar", "w1:p2").returncode, 0)             # «cerrar» lo registró el módulo
+        remoto = self.home / "remoto.git"                                                    # cerrar exige la ficha en origin/main
+        d = self.repo / "memory/sessions"; d.mkdir(exist_ok=True)
+        (d / "f.md").write_text("---\nsession_id: s-w1:p2\n---\n")
+        for a in (("init", "-q", "--bare", "-b", "main", str(remoto)), ("-C", str(self.repo), "remote", "add", "origin", str(remoto)),
+                  ("-C", str(self.repo), "add", "-A"), ("-C", str(self.repo), "commit", "-q", "-m", "ficha"), ("-C", str(self.repo), "push", "-q", "origin", "HEAD:main")):
+            subprocess.run([*G, *a], check=True, capture_output=True)
+        self.assertEqual(self.corre("permite", "cerrar", "w1:p2").returncode, 0)             # el módulo registra «cerrar»; el núcleo comprueba
         r = self.corre("permite", "cerrar", "w1:p6")                                        # no existe el pane
         self.assertNotEqual(r.returncode, 0)
         self.perfil_con(self.modulo(bloquea="True"))
@@ -793,9 +930,9 @@ class Externos(Punta):
         self.assertNotEqual(r.returncode, 0); self.assertIn("bloqueo de mi-modulo", r.stderr)
         self.assertIn("bloqueo de mi-modulo", self.corre("pasada").stdout)
 
-    def test_sin_modulo_cerrar_no_existe_en_el_nucleo(self):
+    def test_sin_modulo_cerrar_sigue_pidiendo_la_ficha(self):
         r = self.corre("permite", "cerrar", "w1:p2")
-        self.assertNotEqual(r.returncode, 0)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("ficha", r.stderr)
 
     def test_confianza_de_proyecto_no_carga_modulos_hasta_aprobar(self):
         m = self.modulo()
@@ -827,7 +964,7 @@ class SinFila(Punta):
         self.assertIn("PANTALLA-DE-CODEX", sal)
         self.assertNotIn("bugs | claude (sin fila", sal)
         log = Path(str(self.datos) + ".log").read_text()
-        self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get")])
+        self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get", "process-info")])
 
     def test_no_se_rota_ni_se_reinicia_ni_se_le_escribe(self):
         for accion in ("rotar", "reiniciar"):

@@ -36,6 +36,9 @@ nombre: vacio
 # despliega.master: staging→producción
 # despliega.mi-proyecto@main: producción directo
 #
+# Vigilantes tuyos que no deben ocupar cupo mientras corren (los servidores de desarrollo de siempre ya no cuentan).
+# segundo_plano.no_cuenta: mi-vigilante.py
+#
 # Contexto (miles de tokens). Se vigila siempre; esto solo cambia los umbrales (por omisión 200 y 230, pensados para una
 # ventana de 1000k) y cómo se lee la barra de estado (grupo 1 = k usados, grupo 2 opcional = ventana en k).
 # contexto.aviso: 200
