@@ -23,6 +23,7 @@ NOMBRES = [re.compile(a + b, re.I) for a, b in PARTIDOS]
 IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
 RUTAS = re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")
 CORREO = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+")
+CORREOS_PERMITIDOS = {"noreply@anthropic.com"}       # dirección pública y genérica de la línea Co-Authored-By de los commits; ninguna otra
 SECRETOS = [("AWS", re.compile(r"\bAKIA[0-9A-Z]{16}\b")), ("GitHub", re.compile(r"\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
             ("sk-", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")), ("Slack", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
             ("llave privada", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")), ("hex largo", re.compile(r"\b[0-9a-fA-F]{32,}\b")),
@@ -71,7 +72,7 @@ def revisa_linea(linea, extra, rel=None):
     out = [("nombre propio", m.group(0)) for r in NOMBRES + extra for m in r.finditer(linea)]
     out += [("IPv4", m.group(0)) for m in IPV4.finditer(linea)]
     out += [("ruta absoluta de usuario", m.group(0)) for m in RUTAS.finditer(linea)]
-    out += [("correo", m.group(0)) for m in CORREO.finditer(linea)]
+    out += [("correo", m.group(0)) for m in CORREO.finditer(linea) if m.group(0).rstrip(".") not in CORREOS_PERMITIDOS]
     out += [(f"posible secreto ({t})", m.group(0)[:6] + "…") for t, r in SECRETOS for m in r.finditer(linea)]
     return out
 

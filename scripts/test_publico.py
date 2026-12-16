@@ -69,6 +69,12 @@ class DetectaLoNuestro(unittest.TestCase):
         self.assertIn("correo", tipos("escribe a persona" + "@" + "example.com"))
         self.assertNotIn("ruta absoluta de usuario", tipos("usa ~/.claude/capataz/perfiles"))
 
+    def test_solo_pasa_la_direccion_de_coautoria(self):
+        self.assertNotIn("correo", tipos("Co-Authored-By: X <noreply" + "@" + "anthropic.com>"))
+        for otro in ("ana" + "@" + "anthropic.com", "noreply" + "@" + "example.com", "noreply" + "@" + "anthropic.com.example.com",
+                     "x.noreply" + "@" + "anthropic.com"):
+            self.assertIn("correo", tipos(f"a {otro} b"), otro)
+
     def test_secretos(self):
         casos = {"AKIA" + "ABCDEFGHIJKLMNOP": "AWS", "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2": "GitHub", "sk-" + "abcdefghijklmnopqrstuvwx": "sk-",
                  "xox" + "b-1234567890-abcdef": "Slack", "-----BEGIN " + "RSA PRIVATE KEY-----": "llave privada", "a" * 20 + "0123456789abcdef": "hex largo",
