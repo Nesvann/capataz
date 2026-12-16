@@ -26,6 +26,24 @@ que leíste; «el tab quedó en medir X» no es «X está mal».
 Cuando conteste, anótala: `capataz.py anota acertada|falsa "<qué era>"`. Es `falsa` si no había nada que decidir. Con eso se decide si el
 capataz sirve, así que anota también las que te dejan mal. `capataz.py bitacora` da la cuenta.
 
+## La tarjeta «listo para merge»
+
+`== LISTOS PARA MERGE` (módulo `pr`) trae cada PR que GitHub da por listo. Una tarjeta por PR, copiando lo que imprime el script:
+
+```
+🗂️ <tab, o «sin tab»> · PR #<N> · listo para merge
+Contexto: <qué cambia y por qué importa, en 1 a 3 líneas; si el CI no existe, dilo>
+PR: <enlace>
+! gh pr merge <N> --repo <owner>/<repo> --merge
+Despliega a: <sandbox | staging→producción | producción directo | nada>
+```
+
+- El comando va **solo en su renglón, completo y sin partir**, dentro del mensaje (el modal tapa lo demás).
+- **Tú nunca haces el merge**, ni con el «sí» del dueño: el comando lo pega él. No se lo mandes a un tab.
+- `Despliega a` sale del perfil. Si dice `SIN DECLARAR`, compruébalo (los workflows del repo) y di qué viste; si no lo puedes comprobar,
+  escribe `sin declarar` y no lo adivines: un merge que despliega a producción no se descubre después.
+- Si un tab dice que su PR está listo y el script no lo lista, no des el comando: algo falta (revisión, checks, conflictos).
+
 ## Cupos y niveles
 
 Para no lanzar de más (cuota de la sesión y memoria de la máquina), hay un tope de tabs trabajando a la vez: **4, más 1 que solo usa lo

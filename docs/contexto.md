@@ -21,7 +21,8 @@ Se cambian con `contexto.aviso` y `contexto.lleno` en el perfil (en miles de tok
 ## La barra de estado (supuesto importante)
 
 El capataz lee el contexto de **lo que muestra la pantalla del tab**, con una regex: por omisión `Context:\s*\[[^\]\n]*\]\s*(\d+)k/(\d+)k`, o sea una línea del tipo
-`Context: [███░░░] 241k/1000k`. **Esa barra no es estándar de Claude Code**: la pinta una línea de estado configurable (en el entorno de quien lo escribió, la herramienta de
+`Context: [███░░░] 241k/1000k`, o un campo de la barra como `Model: … | Ctx: 243.4k | …` (debe ir entero entre
+separadores `|`; una frase que mencione «Ctx:» no cuenta, y esta forma no trae la ventana). **Esa barra no es estándar de Claude Code**: la pinta una línea de estado configurable (en el entorno de quien lo escribió, la herramienta de
 status line `ccstatusline`). Si tu barra es otra, pon `contexto.patron` (grupo 1 = k usados, grupo 2 opcional = ventana). Si no hay barra, no hay aviso (y no hay error); de agentes que no son Claude, tampoco se lee (no probado).
 
 ## Rotar un tab

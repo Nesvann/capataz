@@ -23,7 +23,7 @@ Todo lo que es de **tu** proyecto vive en un perfil. El núcleo no trae rutas, n
 
 `CAPATAZ_PERFIL=<nombre>` fuerza un perfil por nombre (busca en los tres niveles en ese orden). `CAPATAZ_PERFILES=<carpeta>` reemplaza al nivel 2 (útil en pruebas).
 
-Un perfil de proyecto **sin aprobar** se lee solo como reglas y alcance: se ignoran `comando.*`, `tabs.*`, `maquina.*`, `modulos_externos` y `modulo.*`, y el capataz lo avisa
+Un perfil de proyecto **sin aprobar** se lee solo como reglas y alcance: se ignoran `comando.*`, `tabs.*`, `maquina.*`, `despliega.*`, `modulos_externos` y `modulo.*`, y el capataz lo avisa
 en la primera línea de la pasada. Motivo: ese archivo decide qué texto se le escribe a un agente y qué código se ejecuta.
 
 ## Formato
@@ -43,6 +43,7 @@ Un bloque `---` con `clave: valor` (líneas con `#` son comentarios) y, debajo, 
 | `tabs.reserva_urgente` | tabs de más que solo lo urgente puede usar (por omisión 1; 0 = ninguno) |
 | `tabs.abiertos` | tope de tabs abiertos, en cualquier estado. Sin la clave no bloquea: la pasada solo avisa desde 8 |
 | `maquina.libre_gb` | memoria libre mínima, en GB, para abrir un tab. Sin la clave no se mira; si no se puede medir, avisa y no frena |
+| `despliega.<rama>` | a dónde despliega un merge a esa rama: `sandbox`, `staging→producción`, `producción directo` o `nada`. `despliega.<proyecto>@<rama>` manda para ese proyecto. Sin declarar, la tarjeta lo dice y no lo adivina |
 | `contexto.aviso`, `contexto.lleno` | umbrales en miles de tokens (por omisión 200 y 230) |
 | `contexto.patron` | regex para leer la barra de estado (grupo 1 = k usados, grupo 2 opcional = ventana) |
 | `memoria.dir` | carpeta de la memoria dentro del proyecto (por omisión `memory`) |

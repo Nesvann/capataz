@@ -21,6 +21,8 @@ Claves:
   tabs.reserva_urgente        tabs de más que solo lo urgente puede usar (por omisión 1; 0 = ninguno)
   tabs.abiertos               tope de tabs abiertos; sin la clave no bloquea (la pasada solo avisa desde 8)
   maquina.libre_gb            memoria libre mínima, en GB, para abrir un tab (sin la clave no se mira)
+  despliega.<rama>            a dónde despliega un merge a esa rama: sandbox | staging→producción | producción directo | nada
+                              (despliega.<proyecto>@<rama> manda para ese proyecto; «->» y «produccion» también valen)
   contexto.patron             regex (grupo 1 = k usados, grupo 2 opcional = ventana en k) para leer la barra de estado
   memoria.dir                 carpeta de la memoria del proyecto (por omisión `memory`)
   hilo.marca                  regex (un grupo = apodo del hilo) para reconocer el hilo en lo que escribe un tab
@@ -34,6 +36,7 @@ import re
 import sys
 from pathlib import Path
 
+DESPLIEGA = ("sandbox", "staging→producción", "producción directo", "nada")
 MODULOS = {"memoria", "pr"}                       # los que trae el núcleo; los demás los declara un módulo externo
 ACCIONES = {"guardar", "salir", "retomar", "limpiar"}
 AQUI = Path(__file__).resolve().parent
@@ -68,7 +71,7 @@ def lee(f, nivel=2):
     if not m:
         raise PerfilError(f"{f}: falta el bloque inicial entre --- ")
     p = {"nombre": "", "nivel": nivel, "raiz": None, "contenedor": None, "modulos": set(), "modulos_externos": [], "modulo": {},
-         "comando": {}, "contexto": {}, "memoria": {}, "hilo": {}, "tab": {}, "tabs": {}, "maquina": {}, "reglas": m[2].strip(), "archivo": f, "confianza": True, "texto": txt}
+         "comando": {}, "contexto": {}, "memoria": {}, "hilo": {}, "tab": {}, "tabs": {}, "maquina": {}, "despliega": {}, "reglas": m[2].strip(), "archivo": f, "confianza": True, "texto": txt}
     for n, ln in enumerate(m[1].splitlines(), 2):
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
@@ -109,6 +112,11 @@ def lee(f, nivel=2):
             if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) or float(v) <= 0:
                 raise PerfilError(f"{f}:{n}: {k} es un número de GB mayor que cero, no «{v}»")
             p["maquina"]["libre_gb"] = float(v)
+        elif k.startswith("despliega."):
+            destino = v.lower().replace("->", "→").replace(" → ", "→").replace("produccion", "producción")
+            if not k[10:] or destino not in DESPLIEGA:
+                raise PerfilError(f"{f}:{n}: {k} es {' | '.join(DESPLIEGA)}, no «{v}»")
+            p["despliega"][k[10:]] = destino
         elif k == "contexto.patron":
             p["contexto"]["patron"] = regex(f, n, k, v)
         elif k == "memoria.dir":
@@ -176,7 +184,7 @@ def confia(p, acepto):
 
 def sin_confianza(p):
     """El perfil de proyecto sin aprobar se lee solo como reglas y alcance: se ignoran los comandos y los módulos."""
-    p.update(comando={}, tabs={}, maquina={}, modulo={}, modulos_externos=[], modulos={x for x in p["modulos"] if x in MODULOS}, confianza=False)
+    p.update(comando={}, tabs={}, maquina={}, despliega={}, modulo={}, modulos_externos=[], modulos={x for x in p["modulos"] if x in MODULOS}, confianza=False)
     return p
 
 

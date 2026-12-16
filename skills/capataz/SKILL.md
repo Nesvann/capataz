@@ -60,10 +60,12 @@ pasada las imprime al principio. Sin perfil, `NO ARRANCO` y cómo crear uno (`ca
    Con el módulo `memoria`, cruza siempre el tab con sus pendientes (`tab …`): un tab «terminado» o «en espera» con un pendiente
    vencido **sí** da tarjeta. `espera:` no quita urgencia: si la fecha de revisar llegó, toca que alguien vea si contestaron.
 
+   Cada PR de `== LISTOS PARA MERGE` es además una tarjeta, con el formato de «La tarjeta “listo para merge”» de `docs/reglas.md`.
+
    **Una tarjeta por asunto, no por tab**: un tab puede esperar a un tercero y tener además un paso listo. Junta en una lo que se
    resuelve con la misma acción.
 3. Ordena la cola: modal abierto → lo urgente (`docs/reglas.md`, «Cupos y niveles») → lo que vence hoy, mañana o venció hace poco y tiene consecuencia (un pago, un viaje, un compromiso con
-   el cliente) → preguntas → contexto lleno → listo para seguir → PR abiertos. Lo demás no va a la cola: se cuenta en una línea. Lo que el
+   el cliente) → listo para merge → preguntas → contexto lleno → listo para seguir → PR abiertos. Lo demás no va a la cola: se cuenta en una línea. Lo que el
    perfil diga que **no es tarjeta** (p. ej. la operación del cliente) no entra.
    **Hilos de memoria** (módulo `memoria`; planes con `tipo: hilo-memoria`): casi todo su trabajo no tiene tab; espera una fecha, a un
    tercero o a que alguien use un panel. La pasada los saca en `HILOS DE MEMORIA EN FECHA`, un renglón por hilo, y cada uno es **una**

@@ -31,6 +31,11 @@ nombre: vacio
 # tabs.abiertos: 8                    # sin la clave no bloquea; la pasada solo avisa desde 8
 # maquina.libre_gb: 4                 # no abre tabs con menos memoria libre
 #
+# A dónde despliega un merge a cada rama (sale en la tarjeta «listo para merge»; sin esto dice SIN DECLARAR).
+# despliega.develop: sandbox
+# despliega.master: staging→producción
+# despliega.mi-proyecto@main: producción directo
+#
 # Contexto (miles de tokens). Se vigila siempre; esto solo cambia los umbrales (por omisión 200 y 230, pensados para una
 # ventana de 1000k) y cómo se lee la barra de estado (grupo 1 = k usados, grupo 2 opcional = ventana en k).
 # contexto.aviso: 200

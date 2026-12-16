@@ -139,6 +139,15 @@ class Pantalla(unittest.TestCase):
     def test_contexto(self):
         self.assertEqual(o.contexto_k("Total: 62.6M | Context: [██░░] 349k/1000k (35%)"), 349)
 
+    def test_contexto_de_la_barra_corta(self):
+        casos = {"  Model: Sonnet 5.5 | Ctx: 243.4k | ⎇ una-rama | (+10,-228)": 243, "Ctx: 256.8k": 256, "Model: X │ Ctx: 1.2M │ y": 1200,
+                 "  4. Leer el contexto de la barra (Ctx: 256.8k). Hoy no avisa": None, "la barra dice Ctx: 900k en la otra máquina": None,
+                 "Model: X | Ctx Used: 25.6% | y": None, "Model: X | Ctx: 45% | y": None}
+        for texto, k in casos.items():
+            self.assertEqual(o.contexto_k(texto), k, texto)
+        self.assertEqual(o.contexto_k("| Ctx: 10k |\nContext: [█] 300k/1000k"), 300)          # gana la última, sea cual sea el formato
+        self.assertEqual(o.contexto_k("Context: [█] 300k/1000k\nModel | Ctx: 120.0k"), 120)
+
 
 HERDR = '''#!/usr/bin/env python3
 import json,os,sys
@@ -477,6 +486,84 @@ class MuchosUrgentes(Punta):
         sal = self.corre("pasada", "hilos").stdout
         for i in range(o.TOPE_PEND + 3):
             self.assertIn(f"p-20000000{i:02d}", sal)
+
+
+class BarraCorta(Punta):
+    def test_la_pasada_marca_lleno(self):
+        self.pantalla["w1:p2"] = "─" * 30 + "\n❯ \n" + "─" * 30 + "\n  Model: Sonnet 5.5 | Ctx: 256.8k | ⎇ main"
+        self.assertIn("contexto 256k LLENO", self.corre("pasada", "tabs").stdout)
+        self.assertRegex(self.corre("pasada", "sesiones").stdout, r"w1:p2 \| bugs .*contexto 256k LLENO \| rotar ahora: SÍ")
+
+
+class ListoParaMerge(Punta):
+    """El PR listo sale con su tab, su enlace, el comando que pega el dueño y a dónde despliega. El capataz no hace merge."""
+    def setUp(self):
+        super().setUp()
+        subprocess.run([*G, "-C", str(self.repo), "remote", "add", "origin", "git" + "@" + "github.com:dueno/app.git"], check=True)
+        self.agentes[1]["cwd"] = str(self.wt)                                  # «bugs» trabaja en la rama repo-wt-x
+        self.gh = self.home / "bin/gh"
+        self.pon(self.pr(12, "repo-wt-x"))
+
+    def pr(self, n, rama, **cambios):
+        return {"number": n, "title": f"cambio {n}", "headRefName": rama, "baseRefName": "main", "isDraft": False, "createdAt": "2026-12-13T00:00:00Z",
+                "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "", "isCrossRepository": False,
+                "url": f"https://github.com/dueno/app/pull/{n}", "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}], **cambios}
+
+    def pon(self, *prs):
+        (self.home / "prs.json").write_text(json.dumps(list(prs)))
+        self.gh.write_text(f"#!/bin/sh\necho \"$@\" >> '{self.home}/gh.log'\ncat '{self.home}/prs.json'\n")
+        self.gh.chmod(0o755)
+
+    def bloque(self, *a):
+        sal = self.corre("pasada", *a).stdout
+        return sal.split("== LISTOS PARA MERGE")[1].split("\n== ")[0] if "== LISTOS PARA MERGE" in sal else ""
+
+    def test_tarjeta_con_tab_enlace_comando_de_una_linea_y_despliegue(self):
+        self.escribe_perfil(extra="despliega.main: producción directo\n")
+        lineas = self.bloque("tabs").splitlines()
+        self.assertIn("! gh pr merge 12 --repo dueno/app --merge", lineas)                    # sola en su renglón
+        self.assertIn("Despliega a: producción directo", lineas)
+        ficha = next(l for l in lineas if l.startswith("PR #12"))
+        for s in ("tab bugs (su rama)", "https://github.com/dueno/app/pull/12", "base main", "CI sin fallas"):
+            self.assertIn(s, ficha)
+
+    def test_solo_los_de_verdad_listos(self):
+        rojo, corre_ = [{"status": "COMPLETED", "conclusion": "FAILURE"}], [{"status": "IN_PROGRESS", "conclusion": ""}]
+        self.pon(self.pr(1, "a", isDraft=True), self.pr(2, "b", mergeable="CONFLICTING"), self.pr(3, "c", mergeable="UNKNOWN"),
+                 self.pr(4, "d", statusCheckRollup=rojo), self.pr(5, "e", statusCheckRollup=corre_), self.pr(6, "f", statusCheckRollup=[{"state": "PENDING"}]),
+                 self.pr(7, "g", mergeStateStatus="BLOCKED"), self.pr(8, "h", reviewDecision="CHANGES_REQUESTED"), self.pr(9, "i", reviewDecision="REVIEW_REQUIRED"),
+                 self.pr(10, "j", mergeStateStatus="BEHIND"), self.pr(11, "k", url="https://otro.example/x; echo colado"))
+        self.assertEqual(self.bloque(), "")
+        self.pon(self.pr(13, "l", statusCheckRollup=[]))
+        self.assertIn("sin CI", self.bloque())
+
+    def test_el_tab_se_halla_por_lo_que_cita_y_si_no_dice_sin_tab(self):
+        t = self.home / ".claude/projects/x/s-w1:p2.jsonl"
+        t.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Dejé el PR #14 en verde. #150 es otro."}]}}) + "\n")
+        self.pon(self.pr(14, "sin-tab-con-esa-rama"), self.pr(15, "otra"), self.pr(16, "repo-wt-x", isCrossRepository=True))
+        b = self.bloque()
+        self.assertRegex(b, r"PR #14 \| tab bugs \(lo cita\)")
+        self.assertRegex(b, r"PR #15 \| sin tab")
+        self.assertRegex(b, r"PR #16 \| sin tab")                                              # la rama de un fork no es la mía
+
+    def test_sin_declarar_no_se_adivina(self):
+        self.assertIn("Despliega a: SIN DECLARAR", self.bloque())
+        self.escribe_perfil(extra="despliega.develop: sandbox\n")
+        self.assertIn("SIN DECLARAR", self.bloque())
+
+    def test_manda_lo_del_proyecto_sobre_lo_general_y_acepta_la_flecha_en_ascii(self):
+        self.escribe_perfil(extra="despliega.main: nada\ndespliega.repo@main: staging->produccion\n")
+        self.assertIn("Despliega a: staging→producción", self.bloque())
+
+    def test_un_valor_inventado_no_arranca_y_el_perfil_sin_aprobar_no_opina(self):
+        self.escribe_perfil(extra="despliega.main: a veces\n")
+        self.assertIn("NO ARRANCO", self.corre("pasada").stderr)
+        p = {"comando": {}, "modulo": {}, "modulos_externos": [], "modulos": set(), "tabs": {}, "maquina": {}, "despliega": {"main": "nada"}}
+        self.assertEqual(pf.sin_confianza(p)["despliega"], {})
+
+    def test_el_capataz_solo_lista(self):
+        self.bloque()
+        self.assertEqual({l.split()[0] + " " + l.split()[1] for l in (self.home / "gh.log").read_text().splitlines()}, {"pr list"})
 
 
 class Perfiles(Base):

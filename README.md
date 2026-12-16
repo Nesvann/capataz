@@ -9,7 +9,7 @@ Licencia: MIT
 
 Repo: https://github.com/Nesvann/capataz
 
-> Estado: versión 0.2.0. Probado con Claude, herdr 0.9.5 y macOS; con Codex solo se probó que herdr lo detecta y que se le puede leer y escribir un prompt (`docs/agentes.md`).
+> Estado: versión 0.3.0. Probado con Claude, herdr 0.9.5 y macOS; con Codex solo se probó que herdr lo detecta y que se le puede leer y escribir un prompt (`docs/agentes.md`).
 
 ## Comandos
 
@@ -22,7 +22,7 @@ Repo: https://github.com/Nesvann/capataz
 | `/capataz:bandeja` | **solo si el perfil enciende un módulo de buzón** (`docs/buzon.md`): reparte sus mensajes a los tabs |
 
 Los cuatro con prefijo son skills del plugin: Claude Code los nombra `/<plugin>:<skill>`. Para `/capataz` solo: el nombre sin prefijo
-también invoca el skill mientras ningún otro comando use ese nombre (el skill `capataz` del plugin `capataz`). Se comprobó en vivo en 0.1.0, con el nombre anterior; con 0.2.0 falta repetirlo. Si otro plugin ya usa `/bandeja`, la forma corta de ese skill quedará para el otro: usa siempre `/capataz:bandeja`.
+también invoca el skill mientras ningún otro comando use ese nombre (el skill `capataz` del plugin `capataz`). Comprobado en vivo con 0.2.0 (sesión sin interfaz). Si otro plugin ya usa `/bandeja`, la forma corta de ese skill quedará para el otro: usa siempre `/capataz:bandeja`.
 
 ## Qué necesitas
 
@@ -61,6 +61,7 @@ Después, **configura un perfil** (`docs/perfil.md`): `capataz.py nuevo <nombre>
 ## Qué hace
 
 - **Alcance**: solo el workspace de herdr donde arranca; no lista, escribe, abre ni rota tabs de otros. Sin `HERDR_WORKSPACE_ID`, no arranca.
+- **Listo para merge**: una tarjeta por PR listo, con el comando de una línea para que lo pegues tú y a dónde despliega (`despliega.<rama>` en el perfil). El capataz nunca hace el merge.
 - **Tabs**: lista los agentes del proyecto con estado, modal abierto, último turno y contexto. Los de otros proyectos no se leen.
 - **Tarjetas**: una por asunto, ordenadas por urgencia; la recomendación va primero.
 - **Contexto**: avisa a 200k y marca LLENO a 230k (ajustable); rotar un tab es con tu OK y nunca el propio capataz (`docs/contexto.md`).

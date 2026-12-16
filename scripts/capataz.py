@@ -49,6 +49,8 @@ MARCA_DEF = re.compile(r"^[\s*_>`#-]*(?:🧵\s*Hilo:\s*" + APODO + r"|(?:Retomam
 BLOQUE = re.compile(r"^\s*```.*?^\s*```", re.M | re.S)
 MODAL = re.compile(r"requests your input|Esc to cancel|Enter to select|Enter to confirm|Do you want to |Would you like to proceed|^\s*❯\s*\d+\.\s", re.M | re.I)
 CONTEXTO_DEF = r"Context:\s*\[[^\]\n]*\]\s*(\d+)k/(\d+)k"      # la barra de estado que muestra «Context: […] 241k/1000k»; cámbialo con contexto.patron
+# Barra corta: «Model: X | Ctx: 243.4k | …». Tiene que ser un campo entero de la barra, para no confundirla con una frase que la mencione.
+CONTEXTO_CORTO = re.compile(r"(?:^|[|│])[ \t]*Ctx:[ \t]*(\d+(?:\.\d+)?)([kM])[ \t]*(?=[|│]|$)", re.M)
 FECHA_TXT = re.compile(r"\b(\d{4})-(\d\d)-(\d\d)\b|\b(\d{1,2})[\s-](?:de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\b", re.I)
 
 
@@ -436,13 +438,69 @@ def herdr(*a):
     return json.loads(r.stdout)["result"]
 
 
+PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
+CHECK_MAL = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE")
+
+
+def checks_mal(x):
+    return [c for c in x.get("statusCheckRollup") or [] if (c.get("conclusion") or c.get("state")) in CHECK_MAL]
+
+
+def listo_para_merge(x):
+    """Solo si GitHub dice que se puede ya: no es borrador, sin conflictos ni revisión pendiente, y ningún check mal o a medias.
+    Ante un «aún no sabe», no está listo."""
+    pendiente = any((c.get("status") or "COMPLETED") != "COMPLETED" or c.get("state") in ("PENDING", "EXPECTED") for c in x.get("statusCheckRollup") or [])
+    url = PR_URL.fullmatch(x.get("url") or "")
+    return bool(url and int(url[2]) == x.get("number") and not x.get("isDraft") and x.get("mergeable") == "MERGEABLE"
+                and x.get("mergeStateStatus") in ("CLEAN", "HAS_HOOKS") and x.get("reviewDecision") not in ("CHANGES_REQUESTED", "REVIEW_REQUIRED")
+                and not pendiente and not checks_mal(x))
+
+
+def tabs_del_pr(x, tabs):
+    """Nombres de los tabs que llevan ese PR: los que están en su rama (nunca para un PR de fork) y, si ninguno, los que lo citan."""
+    if not x.get("isCrossRepository"):
+        suyos = [t["label"] for t in tabs if t["rama"] == x["headRefName"]]
+        if suyos:
+            return f"tab {', '.join(suyos)} (su rama)"
+    cita = re.compile(rf"(?<![\w/&])#{x['number']}(?!\d)|{re.escape(x['url'])}(?!\d)")
+    citan = [t["label"] for t in tabs if cita.search(t.get("fin") or "")]
+    return f"tab {', '.join(citan)} (lo cita)" if citan else "sin tab"
+
+
+def despliega_a(raiz, base):
+    """Lo que el perfil declara para un merge a esa rama (primero lo del proyecto). No se adivina."""
+    d = (PERFIL or {}).get("despliega") or {}
+    return d.get(f"{raiz.name}@{base}") or d.get(base) or f"SIN DECLARAR (falta despliega.{base} en el perfil): compruébalo antes de dar el comando"
+
+
+def rama_de(cwd):
+    r = corre(["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"])
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def listos_para_merge(raiz, prs, tabs):
+    listos = [x for x in prs if listo_para_merge(x)]
+    if not listos:
+        return
+    otros = [t for t in tabs if t["pane"] != YO]
+    for t in otros:
+        t["rama"] = rama_de(t["cwd"])
+    print("\n== LISTOS PARA MERGE (una tarjeta por PR; tú no haces el merge: el comando lo pega el dueño)")
+    for x in listos:
+        repo = PR_URL.fullmatch(x["url"])[1]
+        print(" | ".join((f"PR #{x['number']}", tabs_del_pr(x, otros), x["url"], f"base {x.get('baseRefName', '?')}",
+                          "CI sin fallas" if x.get("statusCheckRollup") else "sin CI", corto(x.get("title", ""), 120))))
+        print(f"! gh pr merge {x['number']} --repo {repo} --merge")
+        print(f"Despliega a: {despliega_a(raiz, x.get('baseRefName', '?'))}")
+
+
 def tabs_de(raiz):
     """Tabs con un agente de este proyecto (de cualquier IA que herdr detecte) EN MI workspace. Los de otros proyectos u otros workspaces
     no se abren ni se nombran; un agente sin workspace declarado queda fuera."""
     ws = mi_workspace()
     labels = {t["tab_id"]: t.get("label", "") for t in herdr("tab", "list")["tabs"]}
     return [{"pane": a["pane_id"], "label": labels.get(a["tab_id"], ""), "estado": a.get("agent_status", "unknown"),
-             "seq": a.get("state_change_seq", "?"), "uuid": (a.get("agent_session") or {}).get("value", ""), "agente": a.get("agent") or "?"}
+             "seq": a.get("state_change_seq", "?"), "uuid": (a.get("agent_session") or {}).get("value", ""), "agente": a.get("agent") or "?", "cwd": a.get("cwd") or ""}
             for a in herdr("agent", "list")["agents"]
             if a.get("workspace_id") == ws and proyecto(a.get("cwd") or "/") == raiz]
 
@@ -497,17 +555,18 @@ def hay_modal(t):
     return caja(t) is None and bool(MODAL.search("\n".join(t.rstrip().splitlines()[-25:])))
 
 
-def patron_contexto():
-    return re.compile(((PERFIL or {}).get("contexto") or {}).get("patron") or CONTEXTO_DEF)
-
-
 def _contexto(t):
-    """(k usados, ventana en k o None) de la última coincidencia de la barra de estado; None si no hay barra."""
-    ms = list(patron_contexto().finditer(t.replace(" ", " ")))
-    if not ms:
-        return None
-    g = ms[-1].groups()
-    return int(g[0]), (int(g[1]) if len(g) > 1 and g[1] and g[1].isdigit() else None)
+    """(k usados, ventana en k o None) de la última barra de estado; None si no hay. Con contexto.patron solo se usa ese; sin él, las dos
+    formas conocidas: «Context: […] 241k/1000k» y «… | Ctx: 243.4k | …»."""
+    t = t.replace("\xa0", " ")
+    propio = ((PERFIL or {}).get("contexto") or {}).get("patron")
+    hallados = []
+    for m in re.compile(propio or CONTEXTO_DEF).finditer(t):
+        g = m.groups()
+        hallados.append((m.start(), int(float(g[0])), int(g[1]) if len(g) > 1 and g[1] and g[1].isdigit() else None))
+    if not propio:
+        hallados += [(m.start(), int(float(m[1]) * (1000 if m[2] == "M" else 1)), None) for m in CONTEXTO_CORTO.finditer(t)]
+    return max(hallados, key=lambda h: h[0])[1:] if hallados else None
 
 
 def contexto_k(t):
@@ -571,7 +630,7 @@ def pasada(raiz, vista="todo"):
         for pid in re.findall(r"p-[0-9a-f]{10}", (fin or "")[-4000:]) if usa("memoria") else ():
             citados.setdefault(pid, t["label"])
         plan = f"plan {pl[t['hilo']] or 'sin status'}" if t["hilo"] in pl else "sin plan con ese apodo aquí" if t["hilo"] else ""
-        t["k"], t["modal"] = k, modal
+        t["k"], t["modal"], t["fin"] = k, modal, fin or p
         if ver("tabs", "sesiones"):
             print(" | ".join(x for x in (t["pane"], t["label"], t["agente"] + ("" if fila(t["agente"]) else " (sin fila de comandos: solo lectura)"),
                   t["estado"] + (" + MODAL ABIERTO" if modal else ""), f"seq {t['seq']}",
@@ -640,14 +699,16 @@ def pasada(raiz, vista="todo"):
         elif "github.com" not in corre(["git", "-C", str(raiz), "remote", "-v"]).stdout:
             print("no aplica: sin remoto en GitHub")
         else:
-            r = corre(["gh", "pr", "list", "--limit", "20", "--json", "number,title,headRefName,isDraft,createdAt,mergeable,statusCheckRollup"], cwd=raiz)
+            r = corre(["gh", "pr", "list", "--limit", "20", "--json",
+                       "number,title,headRefName,baseRefName,url,isDraft,isCrossRepository,createdAt,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"], cwd=raiz)
             try:
                 prs = json.loads(r.stdout)
                 for x in prs:
-                    mal = [c for c in x.get("statusCheckRollup") or [] if (c.get("conclusion") or c.get("state")) in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED")]
+                    mal = checks_mal(x)
                     x["como"] = " · ".join(({"CONFLICTING": "CON CONFLICTOS", "MERGEABLE": "sin conflictos"}.get(x.get("mergeable"), "conflictos: GitHub aún no sabe"),
                                             f"CI en rojo ({len(mal)})" if mal else "CI sin fallas" if x.get("statusCheckRollup") else "sin CI"))
                 print("\n".join(f"#{x['number']} | {x['como']} | {x['headRefName']} | desde {x['createdAt'][:10]}{' | borrador' if x['isDraft'] else ''} | {corto(x['title'], 120)}" for x in prs) or "ninguno")
+                listos_para_merge(raiz, prs, tabs)
             except ValueError:
                 print(f"NO PUDE LEERLOS: {corto(r.stderr, 160)}")
 
