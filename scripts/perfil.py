@@ -17,6 +17,10 @@ Claves:
   modulo.<nombre>.<clave>     configuración de un módulo externo; la valida el propio módulo
   comando.<agente>.<acción>   qué se le escribe a ese agente: guardar, salir, retomar, limpiar
   contexto.aviso / .lleno     miles de tokens: aviso temprano y LLENO (por omisión 200 y 230)
+  tabs.activos                tabs trabajando a la vez, contando todos los proyectos (por omisión 4)
+  tabs.reserva_urgente        tabs de más que solo lo urgente puede usar (por omisión 1; 0 = ninguno)
+  tabs.abiertos               tope de tabs abiertos; sin la clave no bloquea (la pasada solo avisa desde 8)
+  maquina.libre_gb            memoria libre mínima, en GB, para abrir un tab (sin la clave no se mira)
   contexto.patron             regex (grupo 1 = k usados, grupo 2 opcional = ventana en k) para leer la barra de estado
   memoria.dir                 carpeta de la memoria del proyecto (por omisión `memory`)
   hilo.marca                  regex (un grupo = apodo del hilo) para reconocer el hilo en lo que escribe un tab
@@ -64,7 +68,7 @@ def lee(f, nivel=2):
     if not m:
         raise PerfilError(f"{f}: falta el bloque inicial entre --- ")
     p = {"nombre": "", "nivel": nivel, "raiz": None, "contenedor": None, "modulos": set(), "modulos_externos": [], "modulo": {},
-         "comando": {}, "contexto": {}, "memoria": {}, "hilo": {}, "tab": {}, "reglas": m[2].strip(), "archivo": f, "confianza": True, "texto": txt}
+         "comando": {}, "contexto": {}, "memoria": {}, "hilo": {}, "tab": {}, "tabs": {}, "maquina": {}, "reglas": m[2].strip(), "archivo": f, "confianza": True, "texto": txt}
     for n, ln in enumerate(m[1].splitlines(), 2):
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
@@ -96,6 +100,15 @@ def lee(f, nivel=2):
             if not v.isdigit() or int(v) < 1:
                 raise PerfilError(f"{f}:{n}: {k} es un número de miles de tokens, no «{v}»")
             p["contexto"][k[9:]] = int(v)
+        elif k in ("tabs.activos", "tabs.reserva_urgente", "tabs.abiertos"):
+            minimo = 0 if k == "tabs.reserva_urgente" else 1
+            if not re.fullmatch(r"[0-9]+", v) or int(v) < minimo:
+                raise PerfilError(f"{f}:{n}: {k} es un número entero desde {minimo}, no «{v}»")
+            p["tabs"][k[5:]] = int(v)
+        elif k == "maquina.libre_gb":
+            if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) or float(v) <= 0:
+                raise PerfilError(f"{f}:{n}: {k} es un número de GB mayor que cero, no «{v}»")
+            p["maquina"]["libre_gb"] = float(v)
         elif k == "contexto.patron":
             p["contexto"]["patron"] = regex(f, n, k, v)
         elif k == "memoria.dir":
@@ -163,7 +176,7 @@ def confia(p, acepto):
 
 def sin_confianza(p):
     """El perfil de proyecto sin aprobar se lee solo como reglas y alcance: se ignoran los comandos y los módulos."""
-    p.update(comando={}, modulo={}, modulos_externos=[], modulos={x for x in p["modulos"] if x in MODULOS}, confianza=False)
+    p.update(comando={}, tabs={}, maquina={}, modulo={}, modulos_externos=[], modulos={x for x in p["modulos"] if x in MODULOS}, confianza=False)
     return p
 
 

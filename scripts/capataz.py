@@ -9,7 +9,8 @@ Uso (desde la carpeta del proyecto; CAPATAZ_PERFIL=<nombre> fuerza un perfil):
   capataz.py nuevo <nombre> [--proyecto]    crea un perfil desde ejemplos/vacio.md (por omisión en ~/.claude/capataz/perfiles/); no pisa
   capataz.py confiar [--acepto <12 hex>]    enseña el perfil del proyecto (.claude/capataz.md) y, con --acepto, lo aprueba
   capataz.py modulo <nombre> <args…>        corre el CLI de un módulo externo que el perfil cargó
-  capataz.py puede <pane>                   rc=0 si en este momento se le puede escribir a ese tab; si no, dice por qué
+  capataz.py puede <pane> [nivel]           rc=0 si en este momento se le puede escribir a ese tab; si no, dice por qué. nivel: urgente|alta|media|normal|baja
+  capataz.py permite abrir [nivel]          rc=0 si hay cupo para abrir un tab más (tabs trabajando, tabs abiertos, memoria libre); si no, dice por qué
   capataz.py comando <pane> <acción>        el comando que el perfil le manda a ese agente (guardar|salir|retomar|limpiar); sin fila, rc=1
   capataz.py permite cerrar|rotar|reiniciar <pane>   rc=0 solo si el perfil tiene fila de comandos para ese agente
   capataz.py nombre "<label>"               el nombre que `herdr agent start` acepta para ese label (al rotar)
@@ -39,6 +40,8 @@ PERFIL = None                                       # lo fija carga_perfil(); la
 YO = os.environ.get("HERDR_PANE_ID", "")
 DIAS, TOPE_PEND, TOPE_FINAL = 2, 12, 1800
 AVISO_K, LLENO_K = 200, 230                         # miles de tokens; el perfil los cambia con contexto.aviso / contexto.lleno
+ACTIVOS, RESERVA_URGENTE, AVISO_ABIERTOS = 4, 1, 8  # cupos de tabs; el perfil los cambia con tabs.* (ver docs/perfil.md)
+NIVELES = ("urgente", "alta", "media", "normal", "baja")     # del trabajo a lanzar; media (pendiente) y normal (buzón) son el mismo
 MESES = {m: i + 1 for i, m in enumerate("ene feb mar abr may jun jul ago sep oct nov dic".split())}
 
 APODO = r"[*_`]*([a-z0-9][a-z0-9-]{0,40})"
@@ -233,6 +236,102 @@ def permite(accion, agente):
     return True, " · ".join(f"{a}={f[a]}" for a in REQUISITOS[accion])
 
 
+# ------------------------------------------------------------------ alcance
+
+def mi_workspace():
+    """El workspace de herdr donde corre el capataz. Es el límite de lo que lista, lee y toca: sin él no orquesta."""
+    ws = os.environ.get("HERDR_WORKSPACE_ID", "")
+    if not ws:
+        sys.exit("NO ARRANCO: falta HERDR_WORKSPACE_ID. El capataz solo orquesta los tabs del workspace de herdr donde corre: ábrelo en un tab de herdr.")
+    return ws
+
+
+# ------------------------------------------------------------------ cupos
+
+def limites():
+    """(tabs trabajando a la vez, reserva para urgentes, tope de abiertos o None si no bloquea)."""
+    t = (PERFIL or {}).get("tabs") or {}
+    return t.get("activos", ACTIVOS), t.get("reserva_urgente", RESERVA_URGENTE), t.get("abiertos")
+
+
+def conteo():
+    """(trabajando, abiertos) entre TODOS los agentes de la sesión de herdr, de cualquier workspace y proyecto, porque la cuota y la memoria
+    son compartidas. Solo se cuentan: no se leen, ni se nombran, ni se tocan los ajenos. El tab del capataz no cuenta como trabajando (lo está siempre que pregunta), sí como abierto."""
+    ags = herdr("agent", "list")["agents"]
+    return sum(a.get("agent_status") == "working" and a.get("pane_id") != YO for a in ags), len(ags)
+
+
+def ram_libre_gb():
+    """Memoria disponible de la máquina en GB, o None si no se puede medir."""
+    try:
+        m = re.search(r"^MemAvailable:\s*(\d+) kB", Path("/proc/meminfo").read_text(), re.M)
+        if m:
+            return int(m[1]) / 1024 ** 2
+    except OSError:
+        pass
+    r = corre(["vm_stat"])
+    tam = re.search(r"page size of (\d+) bytes", r.stdout)
+    pag = [re.search(rf"^Pages {n}:\s*(\d+)", r.stdout, re.M) for n in ("free", "inactive", "speculative")]
+    if r.returncode or not tam or not all(pag):
+        return None
+    return sum(int(x[1]) for x in pag) * int(tam[1]) / 1024 ** 3
+
+
+def memoria_minima():
+    """(mínimo pedido en GB o None, libre en GB o None)."""
+    minimo = ((PERFIL or {}).get("maquina") or {}).get("libre_gb")
+    return minimo, (ram_libre_gb() if minimo else None)
+
+
+def sin_cupo_activo(activos, nivel=""):
+    """Motivo por el que no cabe poner otro tab a trabajar ('' = cabe). Solo lo urgente usa la reserva."""
+    tope, reserva, _ = limites()
+    if activos < tope + (reserva if nivel == "urgente" else 0):
+        return ""
+    pista = f"solo lo urgente usa la reserva de {reserva}" if reserva and nivel != "urgente" else "espera a que alguno termine"
+    return f"sin cupo: {activos} tabs trabajando y el tope es {tope} ({pista})"
+
+
+def sin_cupo_abrir(activos, abiertos, nivel=""):
+    """Motivo por el que no se abre un tab más ('' = se puede). El tope de abiertos y la memoria frenan también lo urgente."""
+    no = sin_cupo_activo(activos, nivel)
+    if no:
+        return no
+    tope = limites()[2]
+    if tope and abiertos >= tope:
+        return f"{abiertos} tabs abiertos y el tope es {tope}: usa uno quieto o pregúntale al dueño"
+    minimo, libre = memoria_minima()
+    if minimo and libre is not None and libre < minimo:
+        return f"memoria libre {libre:.1f} GB, menos que el mínimo de {minimo:g} GB: usa un tab quieto o pregúntale al dueño"
+    return ""
+
+
+def permite_abrir(nivel=""):
+    ws = mi_workspace()
+    activos, abiertos = conteo()
+    no = sin_cupo_abrir(activos, abiertos, nivel)
+    if no:
+        sys.exit(f"NO: {no}")
+    minimo, libre = memoria_minima()
+    if minimo and libre is None:
+        print("AVISO: no pude medir la memoria libre; no la tomo en cuenta")
+    print(f"SÍ: se puede abrir un tab en el workspace {ws} ({activos} trabajando, {abiertos} abiertos en toda la sesión de herdr)")
+
+
+def seccion_cupos():
+    activos, abiertos = conteo()
+    tope, reserva, tope_ab = limites()
+    print("\n== CUPOS (todos los proyectos de tu sesión de herdr; solo se cuentan)")
+    print(f"trabajando {activos} de {tope} (+{reserva} para urgentes) · abiertos {abiertos}" + (f" de {tope_ab}" if tope_ab else ""))
+    minimo, libre = memoria_minima()
+    if minimo:
+        print(f"memoria libre {libre:.1f} GB (mínimo {minimo:g})" if libre is not None else "AVISO: no pude medir la memoria libre; no la tomo en cuenta")
+    if not tope_ab and abiertos >= AVISO_ABIERTOS:
+        print(f"AVISO: {abiertos} tabs abiertos; cada uno ocupa memoria (tabs.abiertos en el perfil lo convierte en tope)")
+    no, no_urg = sin_cupo_abrir(activos, abiertos), sin_cupo_abrir(activos, abiertos, "urgente")
+    print("se puede lanzar trabajo nuevo" if not no else f"NO lances trabajo nuevo: {no}" + ("" if no_urg else " · lo urgente sí cabe"))
+
+
 # ------------------------------------------------------------------ hilos y pendientes
 
 def marca():
@@ -291,15 +390,23 @@ def fecha_en_texto(t, hoy, atras=0):
     return min(cerca, default=None)
 
 
+def prioridad_de(encabezado):
+    """alta, media, baja, urgente o ''. «No urgente» y «poco urgente» no cuentan."""
+    prio = next((p for p in ("alta", "media", "baja") if re.search(rf"\b{p}\b", encabezado, re.I)), "")
+    if prio not in ("media", "baja") and re.search(r"(?<!\bno )(?<!\bpoco )\burgentes?\b", encabezado, re.I):
+        return "urgente"
+    return prio
+
+
 def pendientes(raiz, hoy, citados=()):
-    """(los que vencieron o vencen en DIAS, más los `citados` por un tab aunque no tengan fecha; total abiertos). Total None = el proyecto no lleva pendientes."""
+    """(los que vencieron o vencen en DIAS, los urgentes y los `citados` por un tab aunque no tengan fecha; total abiertos). Total None = el proyecto no lleva pendientes."""
     f = memdir(raiz) / "_pendientes.md"
     if not f.exists():
         return [], None
     pl, out, total, prio = planes(raiz), [], 0, ""
     for ln in f.read_text(errors="replace").splitlines():
         if ln.startswith("#"):
-            prio = next((p for p in ("alta", "media", "baja") if re.search(rf"\b{p}\b", ln, re.I)), "")
+            prio = prioridad_de(ln)
         if not ln.lstrip().startswith("- [ ]"):
             continue
         total += 1
@@ -310,11 +417,12 @@ def pendientes(raiz, hoy, citados=()):
             vence = dt.date.fromisoformat(rev)
         except ValueError:
             vence, por = fecha_en_texto(texto, hoy, 7 if pid in citados else 0), "texto"
-        if (not vence and pid not in citados) or (vence and (vence - hoy).days > DIAS):
+        suya = "urgente" if campo("prioridad").lower() == "urgente" else prio
+        if suya != "urgente" and ((not vence and pid not in citados) or (vence and (vence - hoy).days > DIAS)):
             continue
         hilos = {pl[s][0] for s in re.findall(r"plan-[\w-]+", campo("relacionado")) if s in pl and pl[s][0]}
         hilos |= set(re.findall(r"🧵\s*([a-z0-9][a-z0-9-]*)", texto))
-        out.append({"id": pid or "sin id", "texto": texto, "vence": vence, "por": por, "prio": prio,
+        out.append({"id": pid or "sin id", "texto": texto, "vence": vence, "por": por, "prio": suya,
                     "hilos": hilos, "bloqueado": campo("bloqueado")})
     return out, total
 
@@ -329,12 +437,14 @@ def herdr(*a):
 
 
 def tabs_de(raiz):
-    """Tabs con un agente de este proyecto (de cualquier IA que herdr detecte). Los de otros proyectos no se abren ni se nombran."""
+    """Tabs con un agente de este proyecto (de cualquier IA que herdr detecte) EN MI workspace. Los de otros proyectos u otros workspaces
+    no se abren ni se nombran; un agente sin workspace declarado queda fuera."""
+    ws = mi_workspace()
     labels = {t["tab_id"]: t.get("label", "") for t in herdr("tab", "list")["tabs"]}
     return [{"pane": a["pane_id"], "label": labels.get(a["tab_id"], ""), "estado": a.get("agent_status", "unknown"),
              "seq": a.get("state_change_seq", "?"), "uuid": (a.get("agent_session") or {}).get("value", ""), "agente": a.get("agent") or "?"}
             for a in herdr("agent", "list")["agents"]
-            if proyecto(a.get("cwd") or "/") == raiz]
+            if a.get("workspace_id") == ws and proyecto(a.get("cwd") or "/") == raiz]
 
 
 def transcript(uuid):
@@ -438,10 +548,12 @@ def pasada(raiz, vista="todo"):
     if not PERFIL["confianza"]:
         print("AVISO: el perfil de este proyecto (.claude/capataz.md) NO está aprobado: solo se leen sus reglas y su alcance; ignoro sus comandos y módulos. "
               "Léelo y apruébalo con `capataz.py confiar`.")
+    print(f"WORKSPACE {mi_workspace()} (solo se orquestan sus tabs)")
     print(f"AHORA {ahora:%Y-%m-%d %H:%M} México")
     if PERFIL["reglas"]:
         print("\n== REGLAS DEL PERFIL (del archivo del perfil, escrito por el dueño)\n" + PERFIL["reglas"])
     if ver("tabs", "sesiones"):
+        seccion_cupos()
         print(f"\n== TABS ({len(tabs)})")
     finales, vivos, citados, ventanas = [], {}, {}, set()
     for t in tabs:
@@ -492,20 +604,22 @@ def pasada(raiz, vista="todo"):
             d, alta = (p["vence"] - hoy).days if p["vence"] else DIAS + 1, p["prio"] == "alta"
             dias = d if d >= 0 else 0 if d >= -7 else -d            # lo recién vencido va junto a lo de hoy
             grupo = 0 if alta and p["tab"] else 1 if alta and dias <= 7 else 2 if p["tab"] else 3
-            return grupo, dias, p["vence"] or hoy, ("alta", "media", "", "baja").index(p["prio"])
+            if p["prio"] == "urgente":
+                grupo = -1                                          # por encima de los demás grupos
+            return grupo, dias, p["vence"] or hoy, ("urgente", "alta", "media", "", "baja").index(p["prio"])
         # Un hilo de memoria (sin tab) sale en UN renglón: con su sí se trabaja junto. Lo alto y lo que cita un tab no se junta.
         mem, juntos = hilos_memoria(raiz), {}
         for p in list(pend):
             h = next((h for h in sorted(p["hilos"]) if h in mem), None)
-            if h and not p["tab"] and p["prio"] != "alta":
+            if h and not p["tab"] and p["prio"] not in ("urgente", "alta"):
                 juntos.setdefault(h, []).append(p); pend.remove(p)
         pend.sort(key=orden)
-        # Ni lo de prioridad alta ni lo que vence hoy se recorta nunca.
-        fijo = lambda p: p["prio"] == "alta" or p["vence"] == hoy
+        # Ni lo urgente, ni lo de prioridad alta, ni lo que vence hoy se recorta nunca.
+        fijo = lambda p: p["prio"] in ("urgente", "alta") or p["vence"] == hoy
         resto = [p for p in pend[TOPE_PEND:] if not fijo(p)]
         for p in pend[:TOPE_PEND] + [p for p in pend[TOPE_PEND:] if fijo(p)]:
             d = (p["vence"] - hoy).days if p["vence"] else None
-            cuando = "sin fecha, lo cita el tab" if d is None else f"VENCIDO hace {-d} d" if d < 0 else "HOY" if d == 0 else f"en {d} d"
+            cuando = ("sin fecha, lo cita el tab" if p["id"] in citados else "sin fecha") if d is None else f"VENCIDO hace {-d} d" if d < 0 else "HOY" if d == 0 else f"en {d} d"
             print(" | ".join(x for x in (p["id"], cuando + (" (fecha del texto)" if p["por"] == "texto" and p["vence"] else ""), p["prio"],
                   f"tab {p['tab']}" if p["tab"] else "sin tab", f"hilo {', '.join(sorted(p['hilos']))}" if p["hilos"] else "",
                   f"espera: {corto(p['bloqueado'], 90)}" if p["bloqueado"] else "", corto(p["texto"], 260)) if x))
@@ -562,32 +676,33 @@ def sesiones(raiz, tabs):
             sin_barra += 1
         elif e:
             altos.append((t, e))
+    lleno_de_cupo = sin_cupo_activo(conteo()[0]) if altos else ""           # rotar pone el tab a trabajar
     for t, e in sorted(altos, key=lambda x: -x[0]["k"]):
         ok, motivo = permite("rotar", t["agente"])
         quieto = t["estado"] in ("idle", "done") and not t["modal"]
-        por = "" if ok and quieto else " — " + (motivo if not ok else f"el tab está {t['estado']}" + (" con un modal abierto" if t["modal"] else ""))
-        print(f"{t['pane']} | {t['label']} | {t['agente']} | contexto {t['k']}k {e} | rotar ahora: {'SÍ' if ok and quieto else 'NO'}{por}")
+        no = motivo if not ok else f"el tab está {t['estado']}" + (" con un modal abierto" if t["modal"] else "") if not quieto else lleno_de_cupo
+        print(f"{t['pane']} | {t['label']} | {t['agente']} | contexto {t['k']}k {e} | rotar ahora: " + (f"NO — {no}" if no else "SÍ"))
     if not altos:
         print("ninguno en aviso ni lleno")
     if sin_barra:
         print(f"{sin_barra} tab(s) sin barra de contexto legible (trabajando, de otro agente o sin la barra que lee el perfil): no se pueden medir")
 
 
-def por_que_no(raiz, tabs, pane):
+def por_que_no(raiz, tabs, pane, nivel=""):
     """Motivo por el que NO se le puede escribir a ese tab ahora ('' = se puede), y el tab. Los estados cambian en segundos: se llama justo antes de escribir."""
     t = next((t for t in tabs if t["pane"] == pane), None)
     p = pantalla(pane) if t else ""
-    no = ("ese tab no existe o no es de este proyecto" if not t else "ese tab soy yo" if pane == YO
+    no = ("ese tab no existe o no es de este proyecto y de este workspace" if not t else "ese tab soy yo" if pane == YO
           else f"el perfil no tiene fila de comandos para el agente «{t['agente']}»: solo lo leo, no le escribo" if not fila(t["agente"])
           else "hay otro capataz abierto" if otros_capataces(tabs) else bloq if (bloq := next(iter(bloqueos(raiz)), ""))
           else f"el tab está {t['estado']}" if t["estado"] not in ("idle", "done") else "tiene un modal abierto" if hay_modal(p)
           else "no veo su caja de entrada" if caja(p) is None else "su caja tiene texto: puede que el dueño esté escribiendo" if caja(p) and not es_sugerencia(corre(
               ["herdr", "agent", "read", pane, "--source", "visible", "--format", "ansi"]).stdout) else "")
-    return no, t, p
+    return no or sin_cupo_activo(conteo()[0], nivel), t, p        # escribirle a un tab quieto lo pone a trabajar
 
 
-def puede(raiz, pane):
-    no, t, p = por_que_no(raiz, tabs_de(raiz), pane)
+def puede(raiz, pane, nivel=""):
+    no, t, p = por_que_no(raiz, tabs_de(raiz), pane, nivel)
     if no:
         sys.exit(f"NO: {no}")
     print(f"SÍ: {pane} ({t['label']}) está {t['estado']} y su caja está {'con una sugerencia en gris, no escrita por nadie' if caja(p) else 'vacía'}")
@@ -595,7 +710,7 @@ def puede(raiz, pane):
 
 # ------------------------------------------------------------------ buzón (opcional: lo trae un módulo externo con BUZON = True)
 
-PRIORIDADES = ("alta", "normal", "baja")
+PRIORIDADES = ("urgente", "alta", "normal", "baja")
 CAMPOS_MENSAJE = ("id", "de", "para", "estado", "prioridad", "asunto")
 
 
@@ -618,7 +733,7 @@ def mensajes_buzon(raiz):
                 print(f"AVISO: un mensaje del buzón {b.NOMBRE} no trae {', '.join(falta)}: lo descarto")
             else:
                 out.append((b, m))
-    return sorted(out, key=lambda x: (PRIORIDADES.index(x[1]["prioridad"]) if x[1]["prioridad"] in PRIORIDADES else 1, str(x[1]["id"])))
+    return sorted(out, key=lambda x: (PRIORIDADES.index(x[1]["prioridad"]) if x[1]["prioridad"] in PRIORIDADES else PRIORIDADES.index("normal"), str(x[1]["id"])))
 
 
 def destino_de(m, tabs):
@@ -661,9 +776,9 @@ def bandeja(raiz, args):
             continue
         t = destino_de(m, tabs)
         if not t:
-            print(f"{enc} | SIN TAB: ningún tab de este proyecto lo lleva; es una tarjeta para el dueño (¿abrir uno?)")
+            print(f"{enc} | SIN TAB: ningún tab de este proyecto en este workspace lo lleva; es una tarjeta para el dueño (¿abrir uno?)")
             continue
-        no, _, _ = por_que_no(raiz, tabs, t["pane"])
+        no, _, _ = por_que_no(raiz, tabs, t["pane"], m["prioridad"])
         print(f"{enc} | va a {t['pane']} ({t['label']}, {t['agente']}) | " + (f"NO se le puede escribir ahora: {no}" if no else "se le puede escribir (repite `puede` justo antes)"))
 
 
@@ -690,7 +805,7 @@ def bitacora(raiz):
 def tab_de(raiz, pane):
     t = next((t for t in tabs_de(raiz) if t["pane"] == pane), None)
     if not t:
-        sys.exit("NO: ese tab no existe o no es de este proyecto")
+        sys.exit("NO: ese tab no existe o no es de este proyecto y de este workspace")
     if pane == YO:
         sys.exit("NO: ese tab soy yo")
     return t
@@ -763,6 +878,8 @@ def main(a):
         return ver_perfil()
     if a[:1] == ["nombre"] and len(a) == 2:
         return print(nombre_agente(a[1]))
+    if a[0] in ("pasada", "bandeja", "puede", "permite", "comando", "modulo"):   # lo que puede tocar tabs: antes de preguntarle nada a herdr
+        mi_workspace()
     raiz = proyecto(os.getcwd())
     if not raiz:
         sys.exit(f"NO ARRANCO: {os.getcwd()} no está dentro de un proyecto del perfil {PERFIL['nombre']} ({perfiles.alcance(PERFIL)})")
@@ -773,10 +890,12 @@ def main(a):
         bandeja(raiz, a[1:])
     elif a == ["bitacora"]:
         bitacora(raiz)
-    elif a[0] == "puede" and len(a) == 2:
-        puede(raiz, a[1])
+    elif a[0] == "puede" and len(a) in (2, 3) and a[2:] in ([], *([n] for n in NIVELES)):
+        puede(raiz, a[1], *a[2:])
     elif a[0] == "comando" and len(a) == 3 and a[2] in perfiles.ACCIONES:
         comando(raiz, a[1], a[2])
+    elif a[:2] == ["permite", "abrir"] and len(a) in (2, 3) and a[2:] in ([], *([n] for n in NIVELES)):
+        permite_abrir(*a[2:])
     elif a[0] == "permite" and len(a) == 3 and a[1] in REQUISITOS:
         quiere(raiz, a[1], a[2])
     elif a[0] == "modulo" and len(a) >= 2 and a[1] in MODS and usa(a[1]) and hasattr(MODS[a[1]], "main"):

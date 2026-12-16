@@ -25,6 +25,12 @@ nombre: vacio
 # comando.claude.retomar: <comando que devuelve un texto para retomar>
 # comando.claude.limpiar: /clear
 #
+# Cupos: cuántos tabs lanza a trabajar a la vez (cuenta todos tus proyectos). Sin estas claves rigen 4 + 1 para urgentes.
+# tabs.activos: 4
+# tabs.reserva_urgente: 1
+# tabs.abiertos: 8                    # sin la clave no bloquea; la pasada solo avisa desde 8
+# maquina.libre_gb: 4                 # no abre tabs con menos memoria libre
+#
 # Contexto (miles de tokens). Se vigila siempre; esto solo cambia los umbrales (por omisión 200 y 230, pensados para una
 # ventana de 1000k) y cómo se lee la barra de estado (grupo 1 = k usados, grupo 2 opcional = ventana en k).
 # contexto.aviso: 200

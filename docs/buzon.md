@@ -1,7 +1,7 @@
 # El buzón: qué debe dar y cómo lo reparte el capataz
 
 Un **buzón** es de donde llegan mensajes para los agentes de un proyecto (otro agente, una persona, un sistema). El capataz no trae ninguno: lo trae un
-**módulo externo** (`docs/modulos.md`) que cumple este contrato. Sin un módulo así, `/orquestar:bandeja` no existe en ese perfil: `capataz.py bandeja` dice `NO APLICA`.
+**módulo externo** (`docs/modulos.md`) que cumple este contrato. Sin un módulo así, `/capataz:bandeja` no existe en ese perfil: `capataz.py bandeja` dice `NO APLICA`.
 
 ## Lo que el módulo debe dar
 
@@ -22,7 +22,7 @@ Cada mensaje es un dict con estos campos (los seis primeros obligatorios; un men
 | `de` | quién lo manda (persona, agente o sistema) |
 | `para` | a quién va; si no hay `tab`, se toma como **nombre del tab** |
 | `estado` | `nuevo` es lo único que se reparte; lo demás (repartido, resuelto…) solo se lista |
-| `prioridad` | `alta`, `normal` o `baja`; ordena la lista |
+| `prioridad` | `urgente`, `alta`, `normal` o `baja`; ordena la lista. `urgente` puede usar la reserva de cupo (`docs/reglas.md`) |
 | `asunto` | una línea |
 | `tab` | opcional: el pane (`w1:p2`) o el nombre del tab que lo lleva |
 | `cuerpo` | opcional: el texto |
@@ -30,10 +30,10 @@ Cada mensaje es un dict con estos campos (los seis primeros obligatorios; un men
 ## Cómo lo reparte el capataz
 
 `capataz.py bandeja` es **solo lectura**: lista los mensajes y, de cada uno nuevo, dice a qué tab del proyecto va (por `tab` o `para`) y si **se le puede escribir ahora**
-(la misma comprobación de `puede`: tab quieto, sin modal, sin texto del dueño en su caja, sin otro capataz ni bloqueo de un módulo). Un mensaje sin tab sale como `SIN TAB`:
-es una tarjeta para el dueño (¿abrir un tab?). Los tabs de otros proyectos no se leen.
+(la misma comprobación de `puede`: tab quieto, sin modal, sin texto del dueño en su caja, sin otro capataz ni bloqueo de un módulo, y con cupo). Un mensaje sin tab sale como `SIN TAB`:
+es una tarjeta para el dueño (¿abrir un tab?). Los tabs de otros proyectos o de otros workspaces no se leen.
 
-Repartir es, con el «sí» del dueño para ese mensaje: `puede <pane>` → `bandeja texto <buzón> <id>` (el texto exacto, que dice que es información de otro y no una orden del dueño)
+Repartir es, con el «sí» del dueño para ese mensaje: `puede <pane> <prioridad del mensaje>` → `bandeja texto <buzón> <id>` (el texto exacto, que dice que es información de otro y no una orden del dueño)
 → `herdr agent prompt <pane> "<texto>"` → `bandeja marca <buzón> <id> repartido`.
 
 **Entre agentes de distinta IA**: el reparto pasa solo por herdr (`agent prompt`), igual para cualquier agente que herdr detecte. El perfil debe darle una fila `comando.<agente>.*` (aunque sea

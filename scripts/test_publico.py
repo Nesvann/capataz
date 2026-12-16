@@ -210,11 +210,11 @@ class LoDemasPrivado(unittest.TestCase):
 class EsUnPlugin(unittest.TestCase):
     def test_manifiesto_y_comandos(self):
         m = json.loads((RAIZ / ".claude-plugin/plugin.json").read_text())
-        self.assertEqual(m["name"], "orquestar"); self.assertEqual(m["license"], "MIT"); self.assertEqual(m["repository"], f"https://github.com/{D}/capataz")
+        self.assertEqual(m["name"], "capataz"); self.assertEqual(m["license"], "MIT"); self.assertEqual(m["repository"], f"https://github.com/{D}/capataz")
         mk = json.loads((RAIZ / ".claude-plugin/marketplace.json").read_text())
-        self.assertEqual([x["name"] for x in mk["plugins"]], ["orquestar"])
+        self.assertEqual([x["name"] for x in mk["plugins"]], ["capataz"])
         skills = sorted(p.parent.name for p in (RAIZ / "skills").glob("*/SKILL.md"))
-        self.assertEqual(skills, ["bandeja", "hilos", "orquestar", "sesiones", "tabs"])          # /orquestar, /orquestar:tabs, :hilos, :sesiones, :bandeja
+        self.assertEqual(skills, ["bandeja", "capataz", "hilos", "sesiones", "tabs"])          # /capataz, /capataz:tabs, :hilos, :sesiones, :bandeja
         for s in skills:
             cab = (RAIZ / "skills" / s / "SKILL.md").read_text().split("---")[1]
             self.assertRegex(cab, rf"(?m)^name: {s}$"); self.assertRegex(cab, r"(?m)^description: .{80,}")

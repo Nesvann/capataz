@@ -163,7 +163,7 @@ class Punta(Base):
         self.perfiles = self.home / "perfiles"; self.perfiles.mkdir()
         self.escribe_perfil()
         self.env = {**os.environ, "HOME": str(self.home), "PATH": f"{b}:{os.environ['PATH']}", "FALSO": str(self.datos),
-                    "CAPATAZ_PERFILES": str(self.perfiles), "HERDR_PANE_ID": "w1:p1", "CAPATAZ_HOY": "2026-12-14"}
+                    "CAPATAZ_PERFILES": str(self.perfiles), "HERDR_PANE_ID": "w1:p1", "HERDR_WORKSPACE_ID": "w1", "CAPATAZ_HOY": "2026-12-14"}
         (self.repo / "memory/plans/plan-facturas.md").write_text("---\napodo: facturas\nstatus: active\n---\n")
         (self.repo / "memory/_pendientes.md").write_text(
             "## Alta\n- [ ] antes del cierre — _id: p-fa00000001_ — _relacionado: plan-facturas_ — _revisar: 2026-12-12_\n")
@@ -180,8 +180,8 @@ class Punta(Base):
         (self.perfiles / "t.md").write_text(f"---\nnombre: t\ncontenedor: {self.proys}\n{mods}"
             f"comando.claude.guardar: /g\ncomando.claude.salir: /s\ncomando.claude.retomar: /r\n{extra}---\n{reglas}\n")
 
-    def ag(self, pane, cwd, est, agente="claude"):
-        return {"agent": agente, "pane_id": pane, "tab_id": pane.replace(":p", ":t"), "cwd": str(cwd), "agent_status": est,
+    def ag(self, pane, cwd, est, agente="claude", ws="w1"):
+        return {"workspace_id": ws, "agent": agente, "pane_id": pane, "tab_id": pane.replace(":p", ":t"), "cwd": str(cwd), "agent_status": est,
                 "state_change_seq": 7, "agent_session": {"value": f"s-{pane}"}, "terminal_title_stripped": "t"}
 
     def corre(self, *a, cwd=None):
@@ -309,6 +309,174 @@ def bloqueos(raiz):
 def main(args):
     print("CLI de mi-modulo:", *args)
 '''
+
+
+class Cupos(Punta):
+    """Cupos de tabs y nivel urgente. p2 es el tab quieto del proyecto; los demás agentes solo se cuentan."""
+    def trabajando(self, n, agente="claude"):
+        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", agente=agente) for i in range(n)]
+
+    def si(self, *a):
+        r = self.corre(*a)
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("SÍ", r.stdout)
+        return r.stdout
+
+    def no(self, *a):
+        r = self.corre(*a)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        return r.stderr
+
+    def test_cuatro_trabajando_y_la_reserva_es_solo_de_lo_urgente(self):
+        self.trabajando(3)                                                # el capataz (w1:p1, working) no cuenta
+        self.si("permite", "abrir"); self.si("puede", "w1:p2")
+        self.trabajando(1, agente="codex")                                # otro proyecto y otra IA también cuentan
+        for orden in (("permite", "abrir"), ("permite", "abrir", "alta"), ("puede", "w1:p2"), ("puede", "w1:p2", "media")):
+            self.assertIn("sin cupo: 4 tabs trabajando", self.no(*orden))
+        self.si("permite", "abrir", "urgente"); self.si("puede", "w1:p2", "urgente")
+        self.trabajando(1)
+        self.no("permite", "abrir", "urgente"); self.no("puede", "w1:p2", "urgente")
+
+    def test_el_perfil_cambia_los_topes(self):
+        self.escribe_perfil(extra="tabs.activos: 1\ntabs.reserva_urgente: 0\n")
+        self.trabajando(1)
+        self.no("permite", "abrir"); self.no("puede", "w1:p2", "urgente")
+
+    def test_abiertos_por_omision_solo_avisa_y_con_la_clave_frena(self):
+        self.agentes += [self.ag(f"w6:p{i}", self.home / "ajeno", "idle") for i in range(4)]        # 8 abiertos
+        self.si("permite", "abrir")
+        self.assertIn("AVISO: 8 tabs abiertos", self.corre("pasada", "tabs").stdout)
+        self.escribe_perfil(extra="tabs.abiertos: 8\n")
+        for nivel in ((), ("urgente",)):
+            self.assertIn("8 tabs abiertos y el tope es 8", self.no("permite", "abrir", *nivel))
+        self.si("puede", "w1:p2")                                         # escribir a un tab quieto no abre nada
+
+    def test_memoria_minima(self):
+        self.escribe_perfil(extra="maquina.libre_gb: 999999\n")
+        (self.home / "bin/vm_stat").write_text("#!/bin/sh\necho 'page size of 4096 bytes'\nfor n in free inactive speculative; do echo \"Pages $n: 1000.\"; done\n")
+        (self.home / "bin/vm_stat").chmod(0o755)
+        for nivel in ((), ("urgente",)):
+            self.assertIn("memoria libre", self.no("permite", "abrir", *nivel))
+        self.si("puede", "w1:p2")
+
+    def test_si_no_se_puede_medir_la_memoria_avisa_y_no_frena(self):
+        viejo = o.ram_libre_gb
+        o.ram_libre_gb = lambda: None
+        self.addCleanup(setattr, o, "ram_libre_gb", viejo)
+        o.PERFIL["maquina"] = {"libre_gb": 4.0}
+        self.assertEqual(o.sin_cupo_abrir(0, 0), "")
+
+    def test_la_pasada_dice_el_cupo_sin_nombrar_ajenos(self):
+        self.trabajando(4)
+        sal = self.corre("pasada").stdout
+        self.assertIn("trabajando 4 de 4 (+1 para urgentes) · abiertos 8", sal)
+        self.assertIn("NO lances trabajo nuevo", sal); self.assertIn("lo urgente sí cabe", sal)
+        self.assertNotIn("SECRETO-AJENO", sal); self.assertNotIn("w5:p0", sal)
+        log = Path(str(self.datos) + ".log").read_text()
+        self.assertNotIn("w5:p", log)                                     # se cuentan, no se leen
+
+    def test_rotar_tambien_espera_cupo(self):
+        self.assertIn("rotar ahora: SÍ", self.corre("pasada", "sesiones").stdout)
+        self.trabajando(4)
+        self.assertIn("rotar ahora: NO — sin cupo", self.corre("pasada", "sesiones").stdout)
+
+    def test_nivel_inventado_no_pasa(self):
+        for orden in (("puede", "w1:p2", "ya"), ("permite", "abrir", "URGENTE")):
+            self.no(*orden)
+
+    def test_perfil_sin_aprobar_no_sube_los_topes(self):
+        p = {"comando": {}, "modulo": {}, "modulos_externos": [], "modulos": set(), "tabs": {"activos": 99}, "maquina": {"libre_gb": 1.0}}
+        self.assertEqual((pf.sin_confianza(p)["tabs"], p["maquina"]), ({}, {}))
+
+    def test_claves_mal_escritas_se_rechazan(self):
+        for extra in ("tabs.activos: 0", "tabs.activos: muchos", "tabs.abiertos: 0", "tabs.reserva_urgente: -1", "maquina.libre_gb: 0",
+                      "maquina.libre_gb: 4GB", "tabs.maximo: 3"):
+            self.escribe_perfil(extra=extra + "\n")
+            self.assertIn("NO ARRANCO", self.no("permite", "abrir"), extra)
+
+
+class Workspace(Punta):
+    """Falla reproducida: con la carpeta de un proyecto, desde cualquier workspace se listaban y se escribían sus tabs de otro. El capataz
+    solo orquesta el workspace de herdr donde arrancó. p7 es del MISMO proyecto, pero vive en w2."""
+    def setUp(self):
+        super().setUp()
+        self.agentes.append(self.ag("w2:p7", self.repo, "idle", ws="w2"))
+        self.etiquetas["w2:p7"] = "TAB-DE-OTRO-WORKSPACE"
+        self.pantalla["w2:p7"] = "PANTALLA-AJENA\n" + LIMPIA
+        self.escribe_perfil(extra="comando.claude.limpiar: /l\n")
+
+    def test_ni_se_lista_ni_se_lee(self):
+        sal = self.corre("pasada").stdout
+        self.assertIn("bugs", sal)
+        for s in ("TAB-DE-OTRO-WORKSPACE", "PANTALLA-AJENA", "w2:p7"):
+            self.assertNotIn(s, sal)
+        self.assertNotIn("w2:p7", Path(str(self.datos) + ".log").read_text())
+
+    def test_ni_se_le_escribe_rota_ni_se_le_manda_nada(self):
+        for orden in (("puede", "w2:p7"), ("permite", "rotar", "w2:p7"), ("permite", "reiniciar", "w2:p7"), ("comando", "w2:p7", "salir")):
+            r = self.corre(*orden)
+            self.assertNotEqual(r.returncode, 0, (orden, r.stdout))
+            self.assertIn("de este workspace", r.stderr)
+
+    def test_desde_otro_workspace_no_se_ven_los_de_este(self):
+        self.env["HERDR_WORKSPACE_ID"] = "w3"
+        sal = self.corre("pasada").stdout
+        self.assertIn("== TABS (0)", sal)
+        self.assertNotEqual(self.corre("puede", "w1:p2").returncode, 0)
+
+    def test_un_agente_sin_workspace_declarado_queda_fuera(self):
+        del self.agentes[1]["workspace_id"]
+        self.assertNotEqual(self.corre("puede", "w1:p2").returncode, 0)
+
+    def test_sin_workspace_no_arranca_y_lo_dice(self):
+        self.env.pop("HERDR_WORKSPACE_ID")
+        for orden in (("pasada",), ("pasada", "tabs"), ("pasada", "hilos"), ("puede", "w1:p2"), ("permite", "abrir"), ("permite", "rotar", "w1:p2"),
+                      ("comando", "w1:p2", "salir")):
+            r = self.corre(*orden)
+            self.assertNotEqual(r.returncode, 0, (orden, r.stdout))
+            self.assertIn("HERDR_WORKSPACE_ID", r.stderr, orden)
+        self.assertFalse(Path(str(self.datos) + ".log").exists())            # ni siquiera le preguntó a herdr
+        self.assertEqual(self.corre("perfil").returncode, 0)                 # lo que no toca tabs sigue sirviendo
+
+    def test_el_conteo_de_cupos_si_es_de_toda_la_maquina(self):
+        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", ws="w5") for i in range(4)]
+        self.assertIn("sin cupo: 4 tabs trabajando", self.corre("permite", "abrir").stderr)
+
+
+class Urgente(Base):
+    def pon(self, *lineas):
+        (self.repo / "memory" / "_pendientes.md").write_text("\n".join(lineas))
+        return {p["id"][-1]: p["prio"] for p in o.pendientes(self.repo, HOY)[0]}
+
+    def test_se_marca_por_encabezado_o_por_campo_y_sale_sin_fecha(self):
+        v = self.pon("## Urgente", "- [ ] a — _id: p-0000000001_",
+                     "## Media", "- [ ] b — _id: p-0000000002_ — _prioridad: urgente_", "- [ ] c — _id: p-0000000003_",
+                     "- [ ] d — _id: p-0000000004_ — _revisar: 2027-03-01_ — _prioridad: urgente_")
+        self.assertEqual(v, {"1": "urgente", "2": "urgente", "4": "urgente"})
+
+    def test_no_urgente_no_es_urgente(self):
+        for cab in ("## No urgente", "## Poco urgente", "## Baja, no urgente", "## Baja (urgente si truena)"):
+            self.assertNotEqual(o.prioridad_de(cab), "urgente", cab)
+        self.assertEqual(o.prioridad_de("## 🔴 Alta / urgentes"), "urgente")
+
+
+class UrgenteEnLaPasada(Punta):
+    def test_va_primero_y_no_se_recorta(self):
+        relleno = [f"- [ ] r{i} — _id: p-10000000{i:02d}_ — _revisar: 2026-12-14_" for i in range(15)]
+        (self.repo / "memory/_pendientes.md").write_text("\n".join(["## Alta",
+            "- [ ] con tab — _id: p-fa00000001_ — _relacionado: plan-facturas_ — _revisar: 2026-12-12_", *relleno,
+            "## Media", "- [ ] se cayó — _id: p-00000000ee_ — _prioridad: urgente_"]))
+        sal = self.corre("pasada").stdout.split("== PENDIENTES")[1].splitlines()
+        self.assertTrue(sal[1].startswith("p-00000000ee | sin fecha | urgente"), sal[1])
+        self.assertTrue(sal[2].startswith("p-fa00000001"), sal[2])
+
+
+class MuchosUrgentes(Punta):
+    def test_ni_uno_se_recorta_aunque_pasen_del_tope(self):
+        (self.repo / "memory/_pendientes.md").write_text("\n".join(["## Urgente",
+            *[f"- [ ] u{i} — _id: p-20000000{i:02d}_" for i in range(o.TOPE_PEND + 3)]]))
+        sal = self.corre("pasada", "hilos").stdout
+        for i in range(o.TOPE_PEND + 3):
+            self.assertIn(f"p-20000000{i:02d}", sal)
 
 
 class Perfiles(Base):

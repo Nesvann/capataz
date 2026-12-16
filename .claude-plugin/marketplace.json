@@ -6,7 +6,7 @@
   },
   "plugins": [
     {
-      "name": "orquestar",
+      "name": "capataz",
       "source": "./",
       "description": "Capataz: la pasada de tabs, hilos, sesiones y buzón de un proyecto sobre herdr."
     }

@@ -5,7 +5,7 @@
     de: ana
     para: api            # nombre del tab que lo lleva (o `tab:` con el nombre o el pane)
     estado: nuevo        # nuevo | repartido | resuelto
-    prioridad: normal    # alta | normal | baja
+    prioridad: normal    # urgente | alta | normal | baja
     asunto: revisar el cambio de la ruta
     ---
     Texto libre.

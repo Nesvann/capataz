@@ -49,6 +49,18 @@ class Buzon(T.Punta):
         self.assertRegex(sal, r"m1 \| normal .*va a w1:p2 \(bugs, claude\) \| se le puede escribir")
         self.assertRegex(sal, r"m3 \| normal \| ana → bugs \| resuelto \| ya resuelto\n")      # lo que ya no es nuevo solo se lista
 
+    def test_urgente_va_primero_y_usa_la_reserva(self):
+        self.pon("m1", mensaje(prioridad="alta", asunto="uno alto"))
+        self.pon("m2", mensaje(prioridad="urgente", asunto="uno urgente"))
+        self.pon("m0", mensaje(prioridad="rara", asunto="uno raro", para="nadie"))
+        self.pon("m9", mensaje(prioridad="baja", asunto="uno bajo", para="nadie"))
+        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working") for i in range(4)]
+        sal = self.lista()
+        self.assertLess(sal.index("uno urgente"), sal.index("uno alto"))
+        self.assertLess(sal.index("uno raro"), sal.index("uno bajo"))                          # lo desconocido cuenta como normal
+        self.assertRegex(sal, r"m2 \| urgente .*se le puede escribir")
+        self.assertRegex(sal, r"m1 \| alta .*NO se le puede escribir ahora: sin cupo")
+
     def test_el_tab_ocupado_o_con_modal_no_recibe(self):
         self.pon("m1", mensaje())
         self.agentes[1]["agent_status"] = "working"

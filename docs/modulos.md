@@ -35,7 +35,7 @@ El módulo hace `import capataz` (el núcleo ya está cargado: es la misma copia
 | `main(args)` | no | `capataz.py modulo <NOMBRE> <args…>` despacha aquí |
 | `REQUISITOS` | no | dict de acciones extra para `permite`, p. ej. `{"cerrar": ("guardar",)}`: la acción solo existe si el módulo está encendido y exige esas filas de `comando.<agente>.*` |
 
-**Buzón** (opcional): un módulo con `BUZON = True` y `buzon(raiz)` activa `capataz.py bandeja` y `/orquestar:bandeja`; el contrato está en `docs/buzon.md` y un ejemplo funcional en `modulos/buzon_carpeta.py`.
+**Buzón** (opcional): un módulo con `BUZON = True` y `buzon(raiz)` activa `capataz.py bandeja` y `/capataz:bandeja`; el contrato está en `docs/buzon.md` y un ejemplo funcional en `modulos/buzon_carpeta.py`.
 
 Un módulo mínimo vive en `scripts/test_capataz.py` (`MODULO_FALSO`), que es también su prueba.
 
