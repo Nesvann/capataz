@@ -45,6 +45,9 @@ Despliega a: <sandbox | staging→producción | producción directo | nada>
   escribe `sin declarar` y no lo adivines: un merge que despliega a producción no se descubre después.
 - Si un tab dice que su PR está listo y el script no lo lista, no des el comando: algo falta (revisión, checks, conflictos).
 
+Un tab que arrancó en una carpeta de arriba y entró al proyecto con `cd` también es del proyecto: se reconoce por lo que registra su
+sesión y, si no, porque su nombre trae el del proyecto. Los que no se pueden atribuir se avisan: no los des por inexistentes.
+
 ## Cupos y niveles
 
 Para no lanzar de más (cuota de la sesión y memoria de la máquina), hay un tope de tabs trabajando a la vez: **4, más 1 que solo usa lo
@@ -61,6 +64,9 @@ perfil (`tabs.*` y `maquina.libre_gb`, `docs/perfil.md`).
 - Lo urgente tampoco abre un tab por encima de `tabs.abiertos` ni sin memoria: va a un tab quieto o se le pregunta al dueño.
 - El freno es solo para lo que lanza el capataz: no detiene tabs abiertos o usados a mano, subagentes dentro de un tab ni otras
   automatizaciones. Si se rebasa por fuera, la pasada lo dice y el capataz deja de lanzar. Nunca interrumpas ni cierres un tab para liberar cupo.
+
+Con `tabs.cupo: aviso` en el perfil, pasar del tope **se dice pero no frena** (para quien ya frena lo pesado por otro lado, p. ej. un
+semáforo en su `ci.sh`). El tope de abiertos y la memoria mínima siguen frenando.
 
 ## El contexto de los tabs
 

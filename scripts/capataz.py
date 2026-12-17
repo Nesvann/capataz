@@ -21,7 +21,7 @@ Uso (desde la carpeta del proyecto; CAPATAZ_PERFIL=<nombre> fuerza un perfil):
 Lee herdr, los transcripts de Claude (solo de agentes claude), la memoria del checkout principal y `gh pr list`; los módulos externos que el perfil cargue, lo que ellos lean.
 Lo único que escribe es ~/.claude/state/capataz/<proyecto>.jsonl, con `anota`.
 """
-import datetime as dt
+import datetime as dt, time
 import functools
 import importlib.util
 import json
@@ -339,10 +339,22 @@ def memoria_minima():
     return minimo, (ram_libre_gb() if minimo else None)
 
 
+def cupo_solo_aviso():
+    return ((PERFIL or {}).get("tabs") or {}).get("cupo") == "aviso"
+
+
+def aviso_cupo(activos, nivel=""):
+    """Con tabs.cupo: aviso, lo que se dice cuando el cupo está pasado ('' = no hay nada que decir)."""
+    tope, reserva, _ = limites()
+    if not cupo_solo_aviso() or activos < tope + (reserva if nivel == "urgente" else 0):
+        return ""
+    return f"AVISO: cupo pasado, {activos} tabs ocupados y el tope es {tope} (solo aviso por tabs.cupo): antes de lanzar algo pesado, mira tu semáforo"
+
+
 def sin_cupo_activo(activos, nivel=""):
     """Motivo por el que no cabe poner otro tab a trabajar ('' = cabe). Solo lo urgente usa la reserva."""
     tope, reserva, _ = limites()
-    if activos < tope + (reserva if nivel == "urgente" else 0):
+    if cupo_solo_aviso() or activos < tope + (reserva if nivel == "urgente" else 0):
         return ""
     pista = f"solo lo urgente usa la reserva de {reserva}" if reserva and nivel != "urgente" else "espera a que alguno termine"
     return f"sin cupo: {activos} tabs ocupados y el tope es {tope} ({pista})"
@@ -369,6 +381,8 @@ def permite_abrir(nivel=""):
     no = sin_cupo_abrir(activos, abiertos, nivel)
     if no:
         sys.exit(f"NO: {no}")
+    if aviso_cupo(activos, nivel):
+        print(aviso_cupo(activos, nivel))
     minimo, libre = memoria_minima()
     if minimo and libre is None:
         print("AVISO: no pude medir la memoria libre; no la tomo en cuenta")
@@ -390,6 +404,8 @@ def seccion_cupos():
         print(f"memoria libre {libre:.1f} GB (mínimo {minimo:g})" if libre is not None else "AVISO: no pude medir la memoria libre; no la tomo en cuenta")
     if not tope_ab and abiertos >= AVISO_ABIERTOS:
         print(f"AVISO: {abiertos} tabs abiertos; cada uno ocupa memoria (tabs.abiertos en el perfil lo convierte en tope)")
+    if aviso_cupo(activos):
+        print(aviso_cupo(activos))
     no, no_urg = sin_cupo_abrir(activos, abiertos), sin_cupo_abrir(activos, abiertos, "urgente")
     print("se puede lanzar trabajo nuevo" if not no else f"NO lances trabajo nuevo: {no}" + ("" if no_urg else " · lo urgente sí cabe"))
 
@@ -502,14 +518,28 @@ PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull
 CHECK_MAL = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE")
 
 
+def ultimos_checks(x):
+    """Una entrada por check (flujo y nombre): la corrida más reciente. Una corrida nueva aún sin hora de inicio cuenta como la última."""
+    out = {}
+    for i, c in enumerate(x.get("statusCheckRollup") or []):
+        nombre = c.get("name") or c.get("context")
+        clave = (c.get("workflowName") or "", nombre) if nombre else i
+        hora = c.get("startedAt") or ""
+        a_medias = (c.get("status") or "COMPLETED") != "COMPLETED" or c.get("state") in ("PENDING", "EXPECTED")
+        orden = ("9" if a_medias and hora < "1" else hora, i)
+        if clave not in out or orden > out[clave][0]:
+            out[clave] = (orden, c)
+    return [c for _, c in out.values()]
+
+
 def checks_mal(x):
-    return [c for c in x.get("statusCheckRollup") or [] if (c.get("conclusion") or c.get("state")) in CHECK_MAL]
+    return [c for c in ultimos_checks(x) if (c.get("conclusion") or c.get("state")) in CHECK_MAL]
 
 
 def listo_para_merge(x):
     """Solo si GitHub dice que se puede ya: no es borrador, sin conflictos ni revisión pendiente, y ningún check mal o a medias.
     Ante un «aún no sabe», no está listo."""
-    pendiente = any((c.get("status") or "COMPLETED") != "COMPLETED" or c.get("state") in ("PENDING", "EXPECTED") for c in x.get("statusCheckRollup") or [])
+    pendiente = any((c.get("status") or "COMPLETED") != "COMPLETED" or c.get("state") in ("PENDING", "EXPECTED") for c in ultimos_checks(x))
     url = PR_URL.fullmatch(x.get("url") or "")
     return bool(url and int(url[2]) == x.get("number") and not x.get("isDraft") and x.get("mergeable") == "MERGEABLE"
                 and x.get("mergeStateStatus") in ("CLEAN", "HAS_HOOKS") and x.get("reviewDecision") not in ("CHANGES_REQUESTED", "REVIEW_REQUIRED")
@@ -554,15 +584,69 @@ def listos_para_merge(raiz, prs, tabs):
         print(f"Despliega a: {despliega_a(raiz, x.get('baseRefName', '?'))}")
 
 
-def tabs_de(raiz):
+@functools.lru_cache(None)
+def entro_a(uuid, inicio, raiz):
+    """El último directorio, debajo de donde arrancó, que el transcript de la sesión registra tras un `cd` ('' = ninguno). Las carpetas
+    de paso entre el arranque y el proyecto no cuentan."""
+    ultimo = ""
+    for f in (Path.home() / ".claude/projects").glob(f"*/{uuid}.jsonl") if uuid else ():
+        with f.open(errors="replace") as lineas:
+            for l in lineas:
+                if '"cwd"' not in l:
+                    continue
+                try:
+                    d = json.loads(l)
+                except ValueError:
+                    continue
+                c = d.get("cwd")
+                if c and not d.get("isSidechain"):
+                    p = Path(c).resolve()
+                    if p != inicio and p.is_relative_to(inicio) and not raiz.is_relative_to(p / "x"):
+                        ultimo = str(p)
+                    elif p == raiz:
+                        ultimo = str(p)
+    return ultimo
+
+
+def palabras(s):
+    return " " + " ".join(re.findall(r"[^\W_]+", s.lower())) + " "
+
+
+def donde_trabaja(a, label, raiz):
+    """(carpeta del proyecto donde trabaja ese agente o None, True si arrancó arriba y no hay pista de dónde anda).
+    Primero el cwd de herdr. Si arrancó ARRIBA del proyecto, lo que su sesión registró tras el `cd`; sin eso, el nombre del tab."""
+    cwd = a.get("cwd") or "/"
+    if proyecto(cwd) == raiz:
+        return cwd, False
+    inicio, r = Path(cwd).resolve(), raiz.resolve()
+    if inicio == r or not r.is_relative_to(inicio):
+        return None, False
+    sub = entro_a((a.get("agent_session") or {}).get("value", ""), inicio, r)
+    if sub:
+        return (sub if proyecto(sub) == raiz else None), False
+    if palabras(raiz.name) in palabras(label):
+        return str(r), False
+    return None, True
+
+
+def tabs_de(raiz, perdidos=None):
     """Tabs con un agente de este proyecto (de cualquier IA que herdr detecte) EN MI workspace. Los de otros proyectos u otros workspaces
-    no se abren ni se nombran; un agente sin workspace declarado queda fuera."""
+    no se abren ni se nombran; un agente sin workspace declarado queda fuera. En `perdidos` anota los que arrancaron arriba y no se pudo atribuir."""
     ws = mi_workspace()
     labels = {t["tab_id"]: t.get("label", "") for t in herdr("tab", "list")["tabs"]}
-    return [{"pane": a["pane_id"], "label": labels.get(a["tab_id"], ""), "estado": a.get("agent_status", "unknown"),
-             "seq": a.get("state_change_seq", "?"), "uuid": (a.get("agent_session") or {}).get("value", ""), "agente": a.get("agent") or "?", "cwd": a.get("cwd") or ""}
-            for a in herdr("agent", "list")["agents"]
-            if a.get("workspace_id") == ws and proyecto(a.get("cwd") or "/") == raiz]
+    out = []
+    for a in herdr("agent", "list")["agents"]:
+        if a.get("workspace_id") != ws:
+            continue
+        label = labels.get(a["tab_id"], "")
+        carpeta, sin_pista = donde_trabaja(a, label, raiz)
+        if sin_pista and perdidos is not None and a.get("pane_id") != YO:
+            perdidos.append(a["pane_id"])
+        if carpeta:
+            out.append({"pane": a["pane_id"], "label": label, "estado": a.get("agent_status", "unknown"),
+                        "seq": a.get("state_change_seq", "?"), "uuid": (a.get("agent_session") or {}).get("value", ""),
+                        "agente": a.get("agent") or "?", "cwd": carpeta})
+    return out
 
 
 def transcript(uuid):
@@ -661,7 +745,8 @@ def pasada(raiz, vista="todo"):
     ver = lambda *v: vista == "todo" or vista in v
     ahora = dt.datetime.now(MX)
     hoy = dt.date.fromisoformat(os.environ["CAPATAZ_HOY"]) if os.environ.get("CAPATAZ_HOY") else ahora.date()
-    tabs, pl = tabs_de(raiz), ({a: s for a, s in planes(raiz).values() if a} if usa("memoria") else {})
+    perdidos = []
+    tabs, pl = tabs_de(raiz, perdidos), ({a: s for a, s in planes(raiz).values() if a} if usa("memoria") else {})
     print(f"PROYECTO {raiz.name} · {'repo' if (raiz / '.git').exists() else 'carpeta sin git'} · {raiz}")
     print(f"PERFIL {PERFIL['nombre']} (nivel {perfiles.NIVELES[PERFIL['nivel']]}) · módulos: {', '.join(sorted(PERFIL['modulos'])) or 'ninguno'}")
     if not PERFIL["confianza"]:
@@ -674,6 +759,8 @@ def pasada(raiz, vista="todo"):
     if ver("tabs", "sesiones"):
         seccion_cupos()
         print(f"\n== TABS ({len(tabs)})")
+        if perdidos:
+            print(f"AVISO: {len(perdidos)} tab(s) arriba del proyecto sin atribuir ({', '.join(perdidos)}): ponle el nombre del proyecto al tab")
     finales, vivos, citados, ventanas = [], {}, {}, set()
     for t in tabs:
         if t["pane"] == YO:
@@ -759,10 +846,19 @@ def pasada(raiz, vista="todo"):
         elif "github.com" not in corre(["git", "-C", str(raiz), "remote", "-v"]).stdout:
             print("no aplica: sin remoto en GitHub")
         else:
-            r = corre(["gh", "pr", "list", "--limit", "20", "--json",
-                       "number,title,headRefName,baseRefName,url,isDraft,isCrossRepository,createdAt,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"], cwd=raiz)
+            orden = ["gh", "pr", "list", "--limit", "20", "--json",
+                       "number,title,headRefName,baseRefName,url,isDraft,isCrossRepository,createdAt,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"]
+            r = corre(orden, cwd=raiz)
             try:
                 prs = json.loads(r.stdout)
+                for _ in range(2):                                   # GitHub calcula los conflictos al preguntarle: un UNKNOWN se vuelve a pedir
+                    if not any(x.get("mergeable") == "UNKNOWN" for x in prs):
+                        break
+                    time.sleep(float(os.environ.get("CAPATAZ_ESPERA_GH", "3")))
+                    otra = corre(orden, cwd=raiz)
+                    if otra.returncode:
+                        break
+                    prs = json.loads(otra.stdout)
                 for x in prs:
                     mal = checks_mal(x)
                     x["como"] = " · ".join(({"CONFLICTING": "CON CONFLICTOS", "MERGEABLE": "sin conflictos"}.get(x.get("mergeable"), "conflictos: GitHub aún no sabe"),
@@ -821,7 +917,10 @@ def por_que_no(raiz, tabs, pane, nivel=""):
           else f"el tab está {t['estado']}" if t["estado"] not in ("idle", "done") else "tiene un modal abierto" if hay_modal(p)
           else "no veo su caja de entrada" if caja(p) is None else "su caja tiene texto: puede que el dueño esté escribiendo" if caja(p) and not es_sugerencia(corre(
               ["herdr", "agent", "read", pane, "--source", "visible", "--format", "ansi"]).stdout) else "")
-    return no or sin_cupo_activo(len(conteo()[0] - {pane}), nivel), t, p   # escribirle a un tab quieto lo pone a trabajar (si ya contaba, no suma)
+    otros = len(conteo()[0] - {pane})
+    if not no and aviso_cupo(otros, nivel):
+        print(aviso_cupo(otros, nivel), file=sys.stderr)
+    return no or sin_cupo_activo(otros, nivel), t, p   # escribirle a un tab quieto lo pone a trabajar (si ya contaba, no suma)
 
 
 def puede(raiz, pane, nivel=""):

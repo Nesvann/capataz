@@ -9,7 +9,7 @@ Licencia: MIT
 
 Repo: https://github.com/Nesvann/capataz
 
-> Estado: versión 0.4.0. Probado con Claude, herdr 0.9.5 y macOS; con Codex solo se probó que herdr lo detecta y que se le puede leer y escribir un prompt (`docs/agentes.md`).
+> Estado: versión 0.5.0. Probado con Claude, herdr 0.9.5 y macOS; con Codex solo se probó que herdr lo detecta y que se le puede leer y escribir un prompt (`docs/agentes.md`).
 
 ## Comandos
 

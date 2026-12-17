@@ -175,7 +175,7 @@ class Punta(Base):
         self.datos = self.home / "falso.json"
         self.perfiles = self.home / "perfiles"; self.perfiles.mkdir()
         self.escribe_perfil()
-        self.env = {**os.environ, "HOME": str(self.home), "PATH": f"{b}:{os.environ['PATH']}", "FALSO": str(self.datos),
+        self.env = {"CAPATAZ_ESPERA_GH": "0", **os.environ, "HOME": str(self.home), "PATH": f"{b}:{os.environ['PATH']}", "FALSO": str(self.datos),
                     "CAPATAZ_PERFILES": str(self.perfiles), "HERDR_PANE_ID": "w1:p1", "HERDR_WORKSPACE_ID": "w1", "CAPATAZ_HOY": "2026-12-14"}
         (self.repo / "memory/plans/plan-facturas.md").write_text("---\napodo: facturas\nstatus: active\n---\n")
         (self.repo / "memory/_pendientes.md").write_text(
@@ -571,6 +571,41 @@ class ListoParaMerge(Punta):
         p = {"comando": {}, "modulo": {}, "modulos_externos": [], "modulos": set(), "tabs": {}, "maquina": {}, "despliega": {"main": "nada"}}
         self.assertEqual(pf.sin_confianza(p)["despliega"], {})
 
+    def corrida(self, conclusion, hora, nombre="ci", flujo="CI", estado="COMPLETED"):
+        return {"__typename": "CheckRun", "name": nombre, "workflowName": flujo, "status": estado, "conclusion": conclusion, "startedAt": hora}
+
+    def test_de_cada_check_cuenta_la_ultima_corrida(self):
+        viejo, nuevo = self.corrida("FAILURE", "2026-12-01T10:00:00Z"), self.corrida("SUCCESS", "2026-12-01T11:00:00Z")
+        for orden in ([viejo, nuevo], [nuevo, viejo]):
+            self.pon(self.pr(12, "repo-wt-x", statusCheckRollup=orden))
+            self.assertNotIn("CI en rojo", self.corre("pasada").stdout)
+            self.assertIn("PR #12", self.bloque())
+
+    def test_la_ultima_en_rojo_o_en_cola_no_la_tapa_una_vieja_verde(self):
+        verde = self.corrida("SUCCESS", "2026-12-01T10:00:00Z")
+        self.pon(self.pr(12, "repo-wt-x", statusCheckRollup=[verde, self.corrida("FAILURE", "2026-12-01T11:00:00Z")]))
+        self.assertIn("CI en rojo", self.corre("pasada").stdout)
+        cola = self.corrida("", "0001-01-01T00:00:00Z", estado="QUEUED")
+        self.pon(self.pr(12, "repo-wt-x", statusCheckRollup=[cola, verde]))
+        self.assertEqual(self.bloque(), "")
+
+    def test_el_mismo_nombre_en_otro_flujo_es_otro_check(self):
+        self.pon(self.pr(12, "repo-wt-x", statusCheckRollup=[self.corrida("FAILURE", "2026-12-01T10:00:00Z", flujo="A"),
+                                                             self.corrida("SUCCESS", "2026-12-01T11:00:00Z", flujo="B")]))
+        self.assertIn("CI en rojo", self.corre("pasada").stdout)
+
+    def test_si_github_aun_no_sabe_vuelve_a_preguntar(self):
+        self.pon(self.pr(12, "repo-wt-x"))
+        (self.home / "antes.json").write_text(json.dumps([self.pr(12, "repo-wt-x", mergeable="UNKNOWN", mergeStateStatus="UNKNOWN")]))
+        self.gh.write_text(f"#!/bin/sh\necho \"$@\" >> '{self.home}/gh.log'\nif [ -f '{self.home}/antes.json' ]; then cat '{self.home}/antes.json'; rm '{self.home}/antes.json'; else cat '{self.home}/prs.json'; fi\n")
+        sal = self.corre("pasada").stdout
+        self.assertNotIn("aún no sabe", sal); self.assertIn("! gh pr merge 12", sal)
+
+    def test_si_sigue_sin_saber_lo_dice_y_no_insiste_sin_fin(self):
+        self.pon(self.pr(12, "repo-wt-x", mergeable="UNKNOWN", mergeStateStatus="UNKNOWN"))
+        self.assertIn("aún no sabe", self.corre("pasada").stdout)
+        self.assertEqual(len((self.home / "gh.log").read_text().splitlines()), 3)
+
     def test_el_capataz_solo_lista(self):
         self.bloque()
         self.assertEqual({l.split()[0] + " " + l.split()[1] for l in (self.home / "gh.log").read_text().splitlines()}, {"pr list"})
@@ -695,6 +730,60 @@ class Cerrar(Punta):
         self.sube(); self.corre("permite", "cerrar", "w1:p2")
         log = Path(str(self.datos) + ".log").read_text()
         self.assertFalse([l for l in log.splitlines() if l.split()[1] not in ("list", "read", "get", "process-info")])
+
+
+class ArrancoEnLaRaiz(Punta):
+    """Tabs que arrancan en la carpeta de arriba y entran al proyecto con cd: herdr sigue diciendo la de arriba."""
+    def arriba(self, etiqueta="rooming", cwds=()):
+        a = self.ag("w1:p7", self.repo.parent, "idle")
+        self.agentes.append(a); self.etiquetas["w1:p7"] = etiqueta; self.pantalla["w1:p7"] = LIMPIA
+        f = self.home / f".claude/projects/x/{a['agent_session']['value']}.jsonl"
+        f.write_text("".join(json.dumps({"type": "assistant", "cwd": str(c), "message": {"content": [{"type": "text", "text": "hecho"}]}}) + "\n" for c in cwds))
+        return self.corre("pasada", "tabs").stdout
+
+    def test_por_el_cd_que_hizo(self):
+        sal = self.arriba(cwds=(self.repo.parent, self.repo / "memory", self.repo.parent))
+        self.assertIn("w1:p7 | rooming", sal)
+        self.assertEqual(self.corre("puede", "w1:p7").returncode, 0)
+
+    def test_por_el_nombre_del_tab(self):
+        self.assertIn("w1:p7", self.arriba("repo: pagos", (self.repo.parent,)))
+
+    def test_el_que_entro_a_otro_proyecto_no_aunque_se_llame_igual(self):
+        self.assertNotIn("w1:p7", self.arriba("repo", (self.repo.parent, self.carpeta)))
+
+    def test_sin_pista_no_se_atribuye_pero_se_dice(self):
+        sal = self.arriba("reporte", (self.repo.parent,))                     # «repo» dentro de otra palabra no es el proyecto
+        self.assertNotIn("w1:p7 |", sal)                                      # solo aparece en el aviso
+        self.assertIn("1 tab(s) arriba del proyecto sin atribuir", sal)
+
+    def test_otro_workspace_ni_con_nombre(self):
+        self.agentes.append(self.ag("w5:p7", self.repo.parent, "idle", ws="w5")); self.etiquetas["w5:p7"] = "repo"
+        self.assertNotIn("w5:p7", self.corre("pasada", "tabs").stdout)
+
+
+class CupoSoloAviso(Punta):
+    def llena(self):
+        self.agentes += [self.ag(f"w5:p{i}", self.home / "ajeno", "working", ws="w5") for i in range(6)]
+
+    def test_con_la_clave_avisa_y_no_frena(self):
+        self.escribe_perfil(extra="tabs.cupo: aviso\n"); self.llena()
+        for orden in (("permite", "abrir"), ("puede", "w1:p2")):
+            r = self.corre(*orden)
+            self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("AVISO: cupo", r.stdout + r.stderr)
+        sal = self.corre("pasada", "tabs").stdout
+        self.assertIn("se puede lanzar trabajo nuevo", sal); self.assertIn("solo aviso", sal)
+        self.assertIn("rotar ahora: SÍ", self.corre("pasada", "sesiones").stdout)
+
+    def test_el_tope_de_abiertos_sigue_frenando(self):
+        self.escribe_perfil(extra="tabs.cupo: aviso\ntabs.abiertos: 3\n"); self.llena()
+        self.assertNotEqual(self.corre("permite", "abrir").returncode, 0)
+
+    def test_sin_la_clave_frena_y_un_valor_raro_no_arranca(self):
+        self.llena()
+        self.assertNotEqual(self.corre("permite", "abrir").returncode, 0)
+        self.escribe_perfil(extra="tabs.cupo: quiza\n")
+        self.assertIn("NO ARRANCO", self.corre("permite", "abrir").stderr)
 
 
 class Perfiles(Base):

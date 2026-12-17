@@ -19,6 +19,7 @@ Claves:
   contexto.aviso / .lleno     miles de tokens: aviso temprano y LLENO (por omisión 200 y 230)
   tabs.activos                tabs trabajando a la vez, contando todos los proyectos (por omisión 4)
   tabs.reserva_urgente        tabs de más que solo lo urgente puede usar (por omisión 1; 0 = ninguno)
+  tabs.cupo                   bloquea (por omisión) o aviso: con aviso, pasar de tabs.activos se dice pero no frena
   tabs.abiertos               tope de tabs abiertos; sin la clave no bloquea (la pasada solo avisa desde 8)
   maquina.libre_gb            memoria libre mínima, en GB, para abrir un tab (sin la clave no se mira)
   despliega.<rama>            a dónde despliega un merge a esa rama: sandbox | staging→producción | producción directo | nada
@@ -105,6 +106,10 @@ def lee(f, nivel=2):
             if not v.isdigit() or int(v) < 1:
                 raise PerfilError(f"{f}:{n}: {k} es un número de miles de tokens, no «{v}»")
             p["contexto"][k[9:]] = int(v)
+        elif k == "tabs.cupo":
+            if v.lower() not in ("bloquea", "aviso"):
+                raise PerfilError(f"{f}:{n}: tabs.cupo es bloquea o aviso, no «{v}»")
+            p["tabs"]["cupo"] = v.lower()
         elif k in ("tabs.activos", "tabs.reserva_urgente", "tabs.abiertos"):
             minimo = 0 if k == "tabs.reserva_urgente" else 1
             if not re.fullmatch(r"[0-9]+", v) or int(v) < minimo:

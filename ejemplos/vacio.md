@@ -36,6 +36,9 @@ nombre: vacio
 # despliega.master: staging→producción
 # despliega.mi-proyecto@main: producción directo
 #
+# Que el cupo de tabs solo avise (si ya frenas lo pesado por otro lado).
+# tabs.cupo: aviso
+#
 # Vigilantes tuyos que no deben ocupar cupo mientras corren (los servidores de desarrollo de siempre ya no cuentan).
 # segundo_plano.no_cuenta: mi-vigilante.py
 #

@@ -3,11 +3,13 @@
 Correr con `python3 -I scripts/test_publico.py`. Lo que busca está en barrido.py (los nombres propios van partidos allí); aquí se prueba que lo detecta
 y que el repo está limpio. Si existe ~/.claude/capataz/prohibidos.txt, también se usan sus regex (nombres de personas)."""
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -171,11 +173,23 @@ class DuenoEnElHistorial(unittest.TestCase):
     def repo(self, archivos, autor=f"{D} <{D}@users.noreply.github.com>", mensaje="inicio"):
         d = tempfile.TemporaryDirectory()
         g = ["git", "-c", f"user.name={autor.split(' <')[0]}", "-c", f"user.email={autor.split('<')[1].rstrip('>')}", "-C", d.name]
+        limpio = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}   # pisarían el autor de la prueba
         subprocess.run([*g, "init", "-q"], check=True)
         for rel, txt in archivos.items():
             f = Path(d.name) / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_text(txt)
-        subprocess.run([*g, "add", "."], check=True); subprocess.run([*g, "commit", "-qm", mensaje], check=True)
+        subprocess.run([*g, "add", "."], check=True, env=limpio); subprocess.run([*g, "commit", "-qm", mensaje], check=True, env=limpio)
         return d
+
+    def test_la_configuracion_de_git_de_cada_quien_no_cambia_el_resultado(self):
+        with self.repo({"LICENSE": f"MIT License\n\nCopyright (c) 2026 {D}\n"}) as d:
+            for clave, valor in (("diff.noprefix", "true"), ("color.ui", "always"), ("diff.mnemonicprefix", "true")):
+                subprocess.run(["git", "-C", d, "config", clave, valor], check=True)
+                self.assertEqual(b.barre_historial(d, extra=[]), [], clave)
+
+    def test_las_variables_de_autor_no_se_cuelan_en_los_repos_de_prueba(self):
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": "Otra", "GIT_AUTHOR_EMAIL": "otra@" + "example.com"}):
+            with self.repo({"docs/a.md": "limpio"}) as d:
+                self.assertEqual(b.barre_historial(d, extra=[]), [])
 
     def test_el_dueno_en_su_lugar_deja_el_historial_limpio(self):
         with self.repo({"LICENSE": f"MIT License\n\nCopyright (c) 2026 {D}\n", "README.md": f"Autor: {D}\nhttps://github.com/{D}/capataz\n", "docs/a.md": "nada"}) as d:

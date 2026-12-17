@@ -111,7 +111,8 @@ def barre_historial(raiz, extra=None):
     """Todo `git log -p --all`: cada commit (autor, mensaje) y cada línea que alguna vez estuvo en un archivo, agregada o quitada.
     Para saber en qué archivo está una línea se sigue el encabezado `+++ b/<archivo>` del diff; el hash del commit no se revisa."""
     extra = prohibidos_locales() if extra is None else extra
-    r = subprocess.run(["git", "-C", str(raiz), "log", "-p", "--all", "--format=commit %H%n%an <%ae>%n%s%n%b"], capture_output=True, text=True, errors="replace")
+    r = subprocess.run(["git", "-c", "color.ui=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicprefix=false", "-C", str(raiz), "log", "-p", "--all",
+                        "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H%n%an <%ae>%n%s%n%b"], capture_output=True, text=True, errors="replace")
     if r.returncode:
         return [("(historial)", 0, "no pude leer git log", r.stderr.strip()[:80])]
     out, rel, en_diff = [], None, False

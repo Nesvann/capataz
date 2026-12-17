@@ -44,6 +44,7 @@ Un bloque `---` con `clave: valor` (líneas con `#` son comentarios) y, debajo, 
 | `tabs.abiertos` | tope de tabs abiertos, en cualquier estado. Sin la clave no bloquea: la pasada solo avisa desde 8 |
 | `maquina.libre_gb` | memoria libre mínima, en GB, para abrir un tab. Sin la clave no se mira; si no se puede medir, avisa y no frena |
 | `despliega.<rama>` | a dónde despliega un merge a esa rama: `sandbox`, `staging→producción`, `producción directo` o `nada`. `despliega.<proyecto>@<rama>` manda para ese proyecto. Sin declarar, la tarjeta lo dice y no lo adivina |
+| `tabs.cupo` | `bloquea` (por omisión) o `aviso`: pasar de `tabs.activos` se avisa y no frena |
 | `segundo_plano.no_cuenta` | textos separados por coma; un proceso en segundo plano que los contenga no ocupa cupo (se suman a `http.server`, `vite`, `next dev`, `npm run dev`, `pnpm dev`, `yarn dev` y `tail -f`) |
 | `contexto.aviso`, `contexto.lleno` | umbrales en miles de tokens (por omisión 200 y 230) |
 | `contexto.patron` | regex para leer la barra de estado (grupo 1 = k usados, grupo 2 opcional = ventana) |
