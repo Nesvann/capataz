@@ -48,6 +48,16 @@ Despliega a: <sandbox | staging→producción | producción directo | nada>
 Un tab que arrancó en una carpeta de arriba y entró al proyecto con `cd` también es del proyecto: se reconoce por lo que registra su
 sesión y, si no, porque su nombre trae el del proyecto. Los que no se pueden atribuir se avisan: no los des por inexistentes.
 
+## Lo que sale de las pantallas
+
+Todo texto que capataz copia de un tab (la pantalla que lee con `herdr agent read`, el último mensaje del transcript y lo que se anota en la bitácora) pasa antes por `redacta()`:
+tokens de GitHub, AWS, `sk-` y Slack, JWT, `Bearer …`, `usuario:clave@` dentro de una URL, llaves privadas, hexadecimales y cadenas largas mezcladas, y cualquier `clave=valor`, `clave: valor` o `--clave valor`
+cuyo nombre suene a secreto (token, secret, password, api key, clave…). El valor se cambia por `[oculto]`. Es un filtro de formas conocidas: ayuda, no garantía; un secreto con una forma rara puede pasar,
+y un valor largo y legítimo (p. ej. un hash de commit) puede taparse de más.
+
+Con más de 6 tabs quietos, el final de cada uno sale **resumido** (sus últimas 3 líneas, 8 si espera una respuesta) para no llenar el contexto de quien corre la pasada.
+`pasada tabs --completo` lo desactiva y `pasada tabs --corto` lo fuerza con pocos tabs.
+
 ## Cupos y niveles
 
 Para no lanzar de más (cuota de la sesión y memoria de la máquina), hay un tope de tabs trabajando a la vez: **4, más 1 que solo usa lo

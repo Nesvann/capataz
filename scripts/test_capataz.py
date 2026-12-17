@@ -1162,6 +1162,41 @@ class Contexto(Punta):
             self.assertEqual(self.corre("nombre", label).stdout.strip(), n)
         self.assertRegex(o.nombre_agente("x" * 50), r"^[a-z][a-z0-9_-]{0,31}$")
 
+    def test_la_pantalla_no_saca_credenciales(self):
+        """Falla vista (una prueba externa de 0.4.0): el final de un tab se copiaba tal cual; una pantalla con un token salía en la tarjeta."""
+        gh = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
+        self.pantalla["w1:p2"] = LIMPIA + f"\nexport TOKEN={gh}\ncurl -H 'Authorization: Bearer abcdefghijklmnop1234'\npostgres://admin:hunter22@db/x\n--password miClaveRara\n"
+        (self.home / ".claude/projects/x/s-w1:p2.jsonl").write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": f"🧵 Hilo: **facturas**\nUsé {gh} y DB_PASSWORD=otraClave99 para entrar. Próximo paso: medir."}]}}) + "\n")
+        r = self.corre("pasada")
+        for malo in (gh, "abcdefghijklmnop1234", "hunter22", "miClaveRara", "otraClave99"):
+            self.assertNotIn(malo, r.stdout + r.stderr)
+        self.assertIn("[oculto]", r.stdout)
+        self.assertIn("Próximo paso: medir", r.stdout)      # lo demás del texto queda
+        self.assertEqual(o.redacta("el token se rota mañana; contexto 210k p-fa00000001"), "el token se rota mañana; contexto 210k p-fa00000001")
+
+    def test_la_bitacora_tampoco_guarda_credenciales(self):
+        self.corre("anota", "falsa", "salió ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4")
+        guardado = "".join(f.read_text() for f in (self.home / ".claude/state/capataz").glob("*.jsonl"))
+        self.assertIn("[oculto]", guardado); self.assertNotIn("ghp_", guardado)
+
+    def test_con_muchos_tabs_quietos_los_finales_salen_resumidos(self):
+        """Falla vista (prueba externa): 13 tabs imprimían su final completo y llenaban el contexto de quien corría la pasada."""
+        largo = "\n".join(f"línea {i} del final" for i in range(30))
+        for i in range(7):
+            self.agentes.append(self.ag(f"w1:p{50 + i}", self.repo, "idle")); self.etiquetas[f"w1:p{50 + i}"] = f"extra{i}"
+            self.pantalla[f"w1:p{50 + i}"] = LIMPIA + "\n" + largo
+        r = self.corre("pasada", "tabs")
+        self.assertIn("(resumen:", r.stdout); self.assertIn("línea 29 del final", r.stdout); self.assertNotIn("línea 10 del final", r.stdout)
+        self.assertIn("línea 10 del final", self.corre("pasada", "tabs", "--completo").stdout)
+        self.assertNotIn("(resumen:", self.corre("pasada", "tabs", "--completo").stdout)
+        self.assertIn("(resumen:", self.corre("pasada", "--corto").stdout)
+
+    def test_con_pocos_tabs_el_final_sale_completo(self):
+        self.assertNotIn("(resumen:", self.corre("pasada").stdout)
+        self.assertIn("(resumen:", self.corre("pasada", "tabs", "--corto").stdout)
+        self.assertNotEqual(self.corre("pasada", "tabs", "--corto", "--completo").returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
