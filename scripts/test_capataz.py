@@ -712,6 +712,19 @@ class Cerrar(Punta):
         for s in ("SÍ", "2026-12-14-x.md", "«sí» del dueño"):
             self.assertIn(s, r.stdout)
 
+    def test_repo_sin_remoto_acepta_la_ficha_commiteada(self):
+        self.git("remote", "remove", "origin")
+        self.no("commitear")                                              # sin commit no vale, ni siquiera sin remoto
+        self.git("add", "-A"); self.git("commit", "-q", "-m", "ficha")
+        r = self.corre("permite", "cerrar", "w1:p2")
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("2026-12-14-x.md", r.stdout)
+        self.ficha.write_text(self.ficha.read_text() + "algo más\n")
+        self.no("commitear")                                              # cambios sin commitear tampoco
+
+    def test_con_remoto_pero_sin_origin_main_no_adivina(self):
+        self.git("add", "-A"); self.git("commit", "-q", "-m", "ficha")
+        self.no("origin/main")
+
     def test_con_cambios_sin_subir_no(self):
         self.sube(); self.ficha.write_text(self.ficha.read_text() + "algo más\n")
         self.no("sin subir")
@@ -1174,6 +1187,13 @@ class Contexto(Punta):
         self.assertIn("[oculto]", r.stdout)
         self.assertIn("Próximo paso: medir", r.stdout)      # lo demás del texto queda
         self.assertEqual(o.redacta("el token se rota mañana; contexto 210k p-fa00000001"), "el token se rota mañana; contexto 210k p-fa00000001")
+
+    def test_llaves_con_guion_bajo_tambien_se_tapan(self):
+        """Hueco visto al probar un módulo de buzón: el filtro cubría `sk-` pero no las llaves `sk_live_`/`rk_live_` (guion bajo)."""
+        for pref in ("sk_live_", "rk_live_", "sk_test_"):
+            llave = pref + "a1B2c3D4e5F6g7H8i9J0"
+            self.assertNotIn(llave, o.redacta(f"la llave {llave} va en el panel"))
+        self.assertEqual(o.redacta("pk_live y la risk_live_ cosa"), "pk_live y la risk_live_ cosa")
 
     def test_la_bitacora_tampoco_guarda_credenciales(self):
         self.corre("anota", "falsa", "salió ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4")

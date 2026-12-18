@@ -118,7 +118,7 @@ Reiniciar en el mismo tab sin salir (`guardar`, `limpiar`, `retomar`; antes, `ca
 
 Cerrar pierde la sesión. Antes de **proponerlo**, `capataz.py permite cerrar <pane>` tiene que decir SÍ: el tab está quieto, sin modal ni
 texto en su caja, sin proceso en segundo plano, y la ficha de su sesión (`<memoria>/sessions/*.md` con su `session_id`) está en
-`origin/main` igual que en disco. Con `NO`, no lo propongas: di el motivo (casi siempre, que el tab guarde y suba su ficha). No hace `fetch`:
+`origin/main` igual que en disco (en un repo sin remoto, en el último commit). Con `NO`, no lo propongas: di el motivo (casi siempre, que el tab guarde y suba su ficha). No hace `fetch`:
 si la ficha se subió desde otra copia, haz `git fetch` y repite. Y aun con SÍ, **solo se cierra con el «sí» del dueño para ese tab**; justo
 antes de `herdr tab close`, repite la comprobación.
 

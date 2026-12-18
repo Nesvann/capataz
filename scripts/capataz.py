@@ -14,7 +14,7 @@ Uso (desde la carpeta del proyecto; CAPATAZ_PERFIL=<nombre> fuerza un perfil):
   capataz.py permite abrir [nivel]          rc=0 si hay cupo para abrir un tab más (tabs ocupados, tabs abiertos, memoria libre); si no, dice por qué
   capataz.py comando <pane> <acción>        el comando que el perfil le manda a ese agente (guardar|salir|retomar|limpiar); sin fila, rc=1
   capataz.py permite rotar|reiniciar <pane>  rc=0 solo si el perfil tiene fila de comandos para ese agente
-  capataz.py permite cerrar <pane>          además: tab quieto, sin proceso en segundo plano y con su ficha de sesión en origin/main
+  capataz.py permite cerrar <pane>          además: tab quieto, sin proceso en segundo plano y con su ficha de sesión en origin/main (o commiteada, si el repo no tiene remoto)
   capataz.py nombre "<label>"               el nombre que `herdr agent start` acepta para ese label (al rotar)
   capataz.py anota acertada|falsa "<qué>"   apunta una tarjeta en la bitácora del piloto (fuera del proyecto)
   capataz.py bitacora                       cuenta de tarjetas por día
@@ -681,7 +681,7 @@ OCULTO = "[oculto]"
 _SECRETO = re.compile("|".join((
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?",          # llave privada, con su cuerpo si cabe
     r"\bAKIA[0-9A-Z]{16}\b", r"\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{20,}", r"\bgithub_pat_[A-Za-z0-9_]{20,}",
-    r"\bsk-[A-Za-z0-9_-]{16,}", r"\bxox[baprs]-[A-Za-z0-9-]{10,}", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",   # JWT
+    r"\bsk-[A-Za-z0-9_-]{16,}", r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}", r"\bxox[baprs]-[A-Za-z0-9-]{10,}", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",   # JWT
     r"(?i:\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}",
     r"(?<=://)[^\s/:@]+:[^\s/@]+(?=@)",                                                          # usuario:clave@ en una URL
     r"\b[0-9a-fA-F]{32,}\b",
@@ -1088,13 +1088,19 @@ def ficha_en_origin(raiz, uuid):
         return [], f"no hay ficha de esta sesión en {memdir(raiz).name}/sessions/: pídele al tab que guarde su trabajo"
     git = lambda *a: corre(["git", "-C", str(raiz), *a])
     arriba = git("rev-parse", "--show-toplevel")
-    if arriba.returncode or git("rev-parse", "--verify", "-q", "origin/main").returncode:
-        return [], "el proyecto no tiene origin/main: no puedo comprobar que la ficha esté subida"
+    if arriba.returncode:
+        return [], "el proyecto no es un repo git: no puedo comprobar que la ficha esté guardada"
+    ref = "origin/main"
+    if git("rev-parse", "--verify", "-q", "origin/main").returncode:
+        remotos = git("remote")
+        if remotos.returncode or remotos.stdout.strip():      # tiene remoto pero no origin/main: no adivino
+            return [], "el proyecto no tiene origin/main: no puedo comprobar que la ficha esté subida"
+        ref = "HEAD"                                          # repo solo local: el commit es lo más seguro que hay
     for f in fichas:
         rel = f.resolve().relative_to(Path(arriba.stdout.strip()).resolve()).as_posix()
-        remoto, local = git("rev-parse", "--verify", "-q", f"origin/main:{rel}"), git("hash-object", str(f))
+        remoto, local = git("rev-parse", "--verify", "-q", f"{ref}:{rel}"), git("hash-object", str(f))
         if remoto.returncode or local.returncode or remoto.stdout.strip() != local.stdout.strip():
-            return [], f"la ficha {f.name} no está en origin/main o tiene cambios sin subir"
+            return [], f"la ficha {f.name} no está en {ref} o tiene cambios sin {'subir' if ref != 'HEAD' else 'commitear'}"
     return [f.name for f in fichas], ""
 
 
@@ -1123,7 +1129,7 @@ def quiere(raiz, accion, pane):
         no, fichas = puede_cerrar(raiz, t)
         if no:
             sys.exit(f"NO: {no}")
-        return print(f"SÍ se puede PROPONER cerrar {pane} ({t['label']}): ficha en origin/main ({', '.join(fichas)}). Ciérralo solo con el «sí» del dueño para este tab.")
+        return print(f"SÍ se puede PROPONER cerrar {pane} ({t['label']}): ficha guardada en origin/main, o en el último commit si el repo no tiene remoto ({', '.join(fichas)}). Ciérralo solo con el «sí» del dueño para este tab.")
     print(f"SÍ: {pane} ({t['label']}, {t['agente']}) · {motivo}")
 
 
