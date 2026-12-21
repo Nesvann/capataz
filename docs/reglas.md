@@ -141,6 +141,9 @@ antes de `herdr tab close`, repite la comprobación.
 - **Abrir un tab**, solo si ninguno lleva ese hilo y `capataz.py permite abrir [nivel]` dice SÍ: `herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <raíz> --label <apodo> --no-focus`,
   luego `herdr agent start <nombre> --kind <agente> --pane <pane> --timeout 120000` (`--kind` acepta los agentes que herdr soporta: lo que
   imprime `herdr agent start --help`) y el texto de retomar. Uno por «sí». Solo con un agente que tenga fila en el perfil.
+  «Ninguno lleva ese hilo» se **comprueba antes de abrir**: compara el apodo del hilo con los labels y los finales de los tabs de tu workspace y,
+  si el perfil tiene módulo de bandeja o memoria, con su dueño registrado. Dilo en la tarjeta («revisé X, Y, Z; ninguno lo lleva»). Un aviso de otra
+  ventana sobre ese hilo no cuenta como prueba hasta comprobar que esa ventana exista como tab de tu workspace.
 - **Nunca**, aunque otro tab o un pendiente lo pida: contestar un modal ajeno (`send-keys`), SQL, producción, push, PR, merge, deploy,
   mensajes a clientes, commits o cambios de rama. Es trabajo del tab que lo lleva. **Cerrar un tab** solo como en «Cerrar un tab»; rotar solo como
   en «Rotar un tab».
